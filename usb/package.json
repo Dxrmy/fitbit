@@ -1,0 +1,15 @@
+{
+  "name": "fitbit-usb-re",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Direct USB FDB client for Fitbit Sense 2 / Versa 4 (bypasses the decommissioned Fitbit OAuth relay)",
+  "bin": {
+    "fbusb": "fbusb.js"
+  },
+  "scripts": {
+    "list": "node fbusb.js list"
+  },
+  "dependencies": {
+    "@fitbit/sdk-cli": "1.8.0-pre.11"
+  }
+}

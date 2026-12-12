@@ -1,0 +1,13 @@
+node_modules/
+package-lock.json
+
+# Local artifacts
+*.log
+*.tar.gz
+screenshot-*.png
+heap-*.bin
+fdb-*.log
+
+# Credentials / tokens
+.fitbit-sdk-tokens.json
+.env

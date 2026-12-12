@@ -1,0 +1,151 @@
+# Fitbit Sense 2 (`rhea`) — Reconnaissance & Dump Report
+
+**Date:** December 12, 2026  
+**Target Device:** Fitbit Sense 2 (Codename: `rhea`)  
+**Goal:** Software/protocol reconnaissance from Windows PC (USB, Serial, BLE)
+
+---
+
+## 1. Device Identification
+
+| Field | Value | Source |
+| :--- | :--- | :--- |
+| **Device Name** | `Sense 2` | USB Bus Reported Desc / BLE GAP (`2a00`) |
+| **Manufacturer** | `Fitbit` | BLE DIS (`2a29`) |
+| **Model Number** | `60` | BLE DIS (`2a24`) |
+| **Serial Number** | `<SERIAL>` | BLE DIS (`2a25`) |
+| **USB Serial Prefix** | `<USB_SERIAL>` | USB InstanceId |
+| **Firmware Revision** | `60.20001.220.31` | BLE DIS (`2a26`) |
+| **Hardware Revision** | *(empty)* | BLE DIS (`2a27`) |
+| **Software Revision** | *(empty)* | BLE DIS (`2a28`) |
+| **BLE MAC Address** | `<WATCH_BLE_MAC>` | BLE Scanner |
+| **Advertised BLE UUID** | `0000fd62-0000-1000-8000-00805f9b34fb` | BLE Advertisement |
+
+---
+
+## 2. USB Enumeration & Probing
+
+### Parent Composite Device
+* **InstanceId:** `USB\VID_2687&PID_FD13\<USB_SERIAL>`
+* **Hardware IDs:** `USB\VID_2687&PID_FD13&REV_1010`, `USB\VID_2687&PID_FD13`
+* **Compatible IDs:** `USB\COMPAT_VID_2687&DevClass_00&SubClass_00&Prot00`, `USB\DevClass_00&SubClass_00&Prot_00`
+* **Bus Reported Description:** `Sense 2`
+* **Driver / Service:** `USB Composite Device` (`usbccgp`)
+* **Location Info:** `Port_#0003.Hub_#0001`
+
+### Interface 0 (`MI_00`) — CDC-ACM Serial Port
+* **InstanceId:** `USB\VID_2687&PID_FD13&MI_00\9&DD489C5&0&0000`
+* **Hardware IDs:** `USB\VID_2687&PID_FD13&REV_1010&MI_00`, `USB\VID_2687&PID_FD13&MI_00`
+* **Compatible IDs:** `USB\COMPAT_VID_2687&Class_02&SubClass_02&Prot_00` (USB CDC-ACM)
+* **Bus Reported Description:** `CDC-ACM`
+* **Friendly Name:** `USB Serial Device (COM5)`
+* **Driver / Service:** `USB Serial Device` (`usbser`)
+
+### USB & Serial Test Results
+* **Interactive Serial Probe (`COM5`, 115200 8N1, DTR/RTS enabled):** Sent `\r\nhelp\r\n` — **no response** (silent).
+* **Connect-Time Burst Capture (`COM5`, 15s window on reconnect):** **No output** printed during early boot or enumeration.
+* **Normal Hard Reboot (hold side button ~10s):** Dropped at `21:44:03`, re-enumerated ~29s later (`21:44:32`) as the exact same `VID_2687&PID_FD13`. No intermediate bootloader/DFU PID observed.
+* **Button-Held Charger Attach:** Unplugged, held side button, snapped charger on (`21:47:01`), rebooted (`21:47:05`), re-enumerated ~29s later (`21:47:34`) as `VID_2687&PID_FD13`. No bootloader/DFU PID observed.
+
+### USB Descriptor Capture (bus-level, PyUSB + USBPcap 1.5.4)
+Full config descriptor = **75 bytes** (46 standard + 29 CDC functional). **Single configuration, single mode, alt setting 0 only.**
+* **IAD** `08 0b 00 02 02 02 00 00` → CDC/ACM function across 2 interfaces.
+* **CDC Header** `05 24 00 10 01` → CDC 1.10.
+* **ACM** `04 24 02 06` → capabilities `0x06` (line coding/serial state + send break).
+* **Union** `05 24 06 00 01` → master intf 0 → data intf 1.
+* **Call Mgmt** `05 24 01 03 01` → handles call mgmt, data intf 1.
+* Interface 0 (Comm) `02/02/01` = **CDC-ACM, protocol 0x01 (AT/v.25ter)**, interrupt IN `0x82` (64 B).
+* Interface 1 (Data) `0A/00/00`, bulk OUT `0x01` / bulk IN `0x81` (64 B each). Interface string: `"CDC-ACM"`.
+* **No** vendor-specific descriptors, **no** alt-mode switch to DFU/bootloader, **no** second configuration.
+
+### USB Bulk Traffic Test (bus-level, USBPcap live on `\\.\USBPcap1`)
+Real replug enumeration (not injected): GET_DESCRIPTOR device+config, `SET_CONFIGURATION(1)`, `SET_INTERFACE(1)`, then host sets **`SET_LINE_CODING` = 115200 8N1** (`00 c2 01 00 00 00 08`) and `SET_CONTROL_LINE_STATE` (DTR/RTS).
+Bidirectional probe while writing a 64-byte `DE AD BE EF …` payload to `COM5`:
+* **Bulk OUT EP `0x01`:** **completed ×3, status 0** → the watch ACKs and consumes host data.
+* **Bulk IN EP `0x81`:** no data, status `0xC0010000` (device NAKs until valid frame).
+* **Interrupt IN EP `0x82` (serial state):** no data (NAKs).
+* Note: idle port sits in **USB selective-suspend**, which is why passive probes earlier showed `0 URBs`; a real enumeration wakes it. Early "0 URBs" observations are a suspend artifact, not proof of a dead bus.
+
+**Interpretation:** The CDC-ACM pipe is **live and reads host data**, but is a request/response device gated behind Fitbit's proprietary USB framing (same session/auth model as BLE `goldengate`). It does not answer generic serial/AT/NUL/0xFF input and exposes no shell, ADB, or DFU.
+
+---
+
+## 3. Official SDK & Developer Bridge Status
+
+* **Developer Portal (`gam.fitbit.com`):** Retired on **November 28, 2026** (redirects to Google Health). Accounts cannot be newly flagged to enable the hidden Developer Bridge menu on the phone app or watch.
+* **Fitbit CLI (`@fitbit/sdk-cli@1.8.0-pre.10` with `FITBIT_QA_COMMANDS=1`):** Blocked at login. Legacy Fitbit Web API and OAuth 2.0 flows were retired on **October 30, 2026**, preventing CLI authentication.
+
+---
+
+## 4. BLE GATT Service & Characteristic Map
+
+**Target:** `<WATCH_BLE_MAC>` (`Sense 2`)
+
+| Service UUID | Service Name / Role | Characteristic UUID | Properties |
+| :--- | :--- | :--- | :--- |
+| `00001800-0000-1000-8000-00805f9b34fb` | Generic Access Profile | `00002a00-...` | `read` |
+| | | `00002a01-...` | `read` |
+| | | `00002a04-...` | `read` |
+| | | `00002aa6-...` | `read` |
+| `00001801-0000-1000-8000-00805f9b34fb` | Generic Attribute Profile | `00002a05-...` | `indicate` |
+| `0000180a-0000-1000-8000-00805f9b34fb` | Device Information | `00002a29-...` (Manufacturer) | `read` |
+| | | `00002a24-...` (Model) | `read` |
+| | | `00002a25-...` (Serial) | `read` |
+| | | `00002a27-...` (HW Rev) | `read` |
+| | | `00002a26-...` (FW Rev) | `read` |
+| | | `00002a28-...` (SW Rev) | `read` |
+| | | `00002a23-...` (System ID) | `read` |
+| | | `00002a2a-...` (Regulatory) | `read` |
+| | | `00002a50-...` (PnP ID) | `read` |
+| `abbafd00-e56a-484c-b832-8b17cf6cbfe8` | Golden Gate Link Config / Status | `abbafd01-...` | `read`, `notify` |
+| | | `abbafd02-...` | `read`, `notify` |
+| | | `abbafd03-...` | `read` |
+| `abbaff00-e56a-484c-b832-8b17cf6cbfe8` | Golden Gate Gattlink (CoAP/DTLS) | `abbaff01-...` (RX) | `write-without-response` |
+| | | `abbaff02-...` (TX) | `notify` |
+| `ac2f0045-8182-4be5-91e0-2992e6b40ebb` | Fitbit Proprietary / Airlink | `ac2f0145-...` | `read` |
+| | | `ac2f2745-...` | `write` |
+| `9f819e56-2684-4793-89a8-c7102b4f5314` | Unknown Vendor Service | `9f819e56-...-c7102b4f5315` | `write-without-response` |
+| `5444070e-51f1-4ec4-bc17-c27eb7b60400` | Unknown Vendor Service | `5444070e-...-c27eb7b60401` | `notify` |
+| `4eee1c00-4133-479b-8663-02c84bdc14be` | Unknown Fitbit Service | `4eee1c01-...` | `indicate`, `notify` |
+| | | `4eee1c02-...` | `write`, `write-without-response` |
+| | | `4eee1c03-...` | `read` |
+| | | `4eee1c04-...` | `indicate` |
+| | | `4eee1c05-...` | `notify` |
+| | | `4eee1c06-...` | `write`, `read`, `notify` |
+| | | `4eee1c07-...` | `write`, `read`, `indicate` |
+
+---
+
+## 5. Unauthenticated BLE Read Dump
+
+| Characteristic UUID | Raw HEX | Decoded / Status | Notes |
+| :--- | :--- | :--- | :--- |
+| `00002a00-...` | `53656e73652032` | `'Sense 2'` | Device Name |
+| `00002a01-...` | `0000` | `\x00\x00` | Appearance |
+| `00002a04-...` | `ffffffff0000c800` | — | Preferred Connection Parameters |
+| `00002aa6-...` | `00` | `\x00` | Central Address Resolution |
+| `00002a29-...` | `466974626974` | `'Fitbit'` | Manufacturer Name |
+| `00002a24-...` | `3630` | `'60'` | Model Number (`rhea`) |
+| `00002a25-...` | `<SERIAL_HEX>` | `'<SERIAL>'` | Serial Number |
+| `00002a27-...` | *(empty)* | `''` | Hardware Revision |
+| `00002a26-...` | `36302e32303030312e3232302e3331` | `'60.20001.220.31'` | Firmware Revision |
+| `00002a28-...` | *(empty)* | `''` | Software Revision |
+| `00002a23-...` | `0000000000000000` | — | System ID |
+| `00002a2a-...` | `00` | — | Regulatory Certification Data |
+| `00002a50-...` | `00000000000000` | — | PnP ID |
+| `abbafd01-...` | `0c000000c0030f0200` | — | Golden Gate Link Config (interval/latency/timeout/MTU) |
+| `abbafd02-...` | `00000000000000` | — | Golden Gate Link Status (idle/unbonded) |
+| `abbafd03-...` | *ERR* | `GATT Error 5: Insufficient Authentication` | Requires encrypted BLE bond |
+| `ac2f0145-...` | `ac2f274581824be591e02992e6b40ebb` | — | Static 16-byte UUID pointing to `ac2f2745-...` |
+| `4eee1c03-...` | *ERR* | `GATT Error 0x85 (133)` | Application-specific error (unauthenticated/out-of-state) |
+| `4eee1c06-...` | *(empty)* | `''` | Empty until session active |
+| `4eee1c07-...` | *(empty)* | `''` | Empty until session active |
+
+---
+
+## 6. Summary & Remaining Research Paths
+
+* **Software-side ceiling reached on PC:** USB (`PID_FD13`) is a stock CDC-ACM with **no** vendor interface, alt-mode, bootloader or DFU exposure, and direct PC BLE access is restricted to Device Information and idle Golden Gate parameters.
+* **USB is live, not inert:** bus captures show bulk OUT `0x01` **completes** (device consumes host bytes) while bulk IN `0x81` and interrupt `0x82` **NAK** until a valid Fitbit frame is sent. The remaining USB software path is reconstructing the proprietary USB request frame/handshake (likely authenticated like `goldengate`); otherwise firmware extraction requires physical access.
+* **Passive Protocol Analysis:** Capture an Android Bluetooth HCI snoop log (`btsnoop_hci.log`) via `adb bugreport` during a live phone sync and inspect `btatt` frames in Wireshark alongside Fitbit's open-source `Fitbit/goldengate` repository.
+* **Firmware Extraction:** Requires physical teardown to locate PCB test pads (SWD/JTAG/UART) or read external SPI/QSPI flash directly (subject to SoC readout protection and hardware-enforced secure boot).

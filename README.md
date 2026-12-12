@@ -74,6 +74,13 @@ The newest prerelease SDK CLI (`@fitbit/sdk-cli@1.8.0-pre.11`) added a direct US
 transport for the watch's `CDC-FDB` interface. `fbusb.js` reuses that transport
 without any login, account, or cloud dependency.
 
+## Sense 2 USB/BLE recon
+
+See [`sense2/`](sense2/) for bus-level USB descriptor and traffic captures
+(CDC-ACM in normal mode) plus the BLE GATT map. Key result: with Developer
+Bridge **off** the watch is a stock CDC-ACM that consumes bulk-OUT but never
+replies (the PULSE/FDB service is not running); with it **on**, use `usb/`.
+
 ## Disclaimer
 
 For research and interoperability on hardware you own. Bootloader/firmware work

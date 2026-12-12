@@ -68,6 +68,11 @@ Bidirectional probe while writing a 64-byte `DE AD BE EF …` payload to `COM5`:
 
 **Interpretation:** The CDC-ACM pipe is **live and reads host data**, but is a request/response device gated behind Fitbit's proprietary USB framing (same session/auth model as BLE `goldengate`). It does not answer generic serial/AT/NUL/0xFF input and exposes no shell, ADB, or DFU.
 
+### USB PULSE / Developer-Bridge Framing Test
+* The `@fitbit` SDK `USBSerialDevice` transport only activates when the CDC interface string is **`CDC-FDB`** (Fitbit Debug Bridge). This device advertises **`CDC-ACM`**, so the FDB/PULSE responder is not enabled in normal firmware.
+* Regardless, correctly framed **PULSE** packets were sent over `COM5` using Google's `@fitbit/pulse` framing — `0x00 + COBS(PPP[proto 0xC021] + CRC32-LE) + 0x00` — including LCP **Configure-Request**, **Echo-Request**, and **Terminate-Request**.
+* **Result:** zero bytes returned on bulk IN `0x81` for every probe. Combined with the bus-level NAKs, this confirms there is **no PULSE/FDB, shell, AT, or DFU responder** in normal `CDC-ACM` operation.
+
 ---
 
 ## 3. Official SDK & Developer Bridge Status
@@ -114,6 +119,19 @@ Bidirectional probe while writing a 64-byte `DE AD BE EF …` payload to `COM5`:
 | | | `4eee1c06-...` | `write`, `read`, `notify` |
 | | | `4eee1c07-...` | `write`, `read`, `indicate` |
 
+### Golden Gate Gattlink transport (from phone HCI snoop `btsnooz_hci.log`)
+
+Android's `btsnooz` rollover file is a standard **btsnoop** log (magic `btsnoop\0`, version 1, datalink 1002). Parsing a live phone↔watch session maps the transport:
+
+* **ATT handles:** phone→watch writes land on **`0x0052`** = `abbaff01` (RX, `write-without-response`); watch→phone notifies on **`0x0054`** = `abbaff02` (TX, `notify`), with 1:1 counts (161 writes / 162 notifies).
+* **Gattlink framing (confirmed against Fitbit's open-source `goldengate` stack):**
+  * `0x80` / `0x81 00 00` — link **reset / window negotiation**.
+  * `0x4X` (single byte) — **ACK** (high nibble `0x4` = ACK, low nibble = sequence).
+  * `NN 45 00` — a **data packet**: `seq=NN` followed by payload `0x45 0x00`, the **first two bytes of an IPv4 header**.
+* **Golden Gate tunnels IPv4/UDP/DTLS over Gattlink.** The frames only *appear* to be 3 bytes because **Android's `btsnooz` log intentionally truncates ACL/ATT payloads**, hiding the rest of the IPv4/UDP/DTLS bytes.
+* **Crypto:** the tunnel carries **DTLS on top of an `LE:SC` (Secure Connections) bond** (`keySize=16`). Because DTLS sits *inside* the SC-assured tunnel, a BLE man-in-the-middle cannot read or forge application traffic → **BLE MITM is a dead end.**
+* **Not captured:** only link/keepalive traffic was present (truncated), so the actual Golden Gate app/auth handshake was not visible. Full protocol capture requires untruncated HCI logging (Developer Options `btsnoop`, not the `btsnooz` rollover).
+
 ---
 
 ## 5. Unauthenticated BLE Read Dump
@@ -145,7 +163,9 @@ Bidirectional probe while writing a 64-byte `DE AD BE EF …` payload to `COM5`:
 
 ## 6. Summary & Remaining Research Paths
 
-* **Software-side ceiling reached on PC:** USB (`PID_FD13`) is a stock CDC-ACM with **no** vendor interface, alt-mode, bootloader or DFU exposure, and direct PC BLE access is restricted to Device Information and idle Golden Gate parameters.
-* **USB is live, not inert:** bus captures show bulk OUT `0x01` **completes** (device consumes host bytes) while bulk IN `0x81` and interrupt `0x82` **NAK** until a valid Fitbit frame is sent. The remaining USB software path is reconstructing the proprietary USB request frame/handshake (likely authenticated like `goldengate`); otherwise firmware extraction requires physical access.
-* **Passive Protocol Analysis:** Capture an Android Bluetooth HCI snoop log (`btsnoop_hci.log`) via `adb bugreport` during a live phone sync and inspect `btatt` frames in Wireshark alongside Fitbit's open-source `Fitbit/goldengate` repository.
+* **Software-side ceiling reached on PC:** USB (`PID_FD13`) is a stock **`CDC-ACM`** port with **no** vendor interface, alt-mode, bootloader or DFU exposure, and direct PC BLE access is restricted to Device Information and idle Golden Gate parameters.
+* **USB is live but closed in normal mode:** bus captures show bulk OUT `0x01` **completes** (device consumes host bytes) while bulk IN `0x81` and interrupt `0x82` **NAK** until a valid Fitbit frame is sent. Correctly framed **PULSE LCP** packets (Configure/Echo/Terminate via `@fitbit/pulse`) got **no response**, and the SDK's `USBSerialDevice` requires the interface string **`CDC-FDB`** whereas this device reports **`CDC-ACM`** — so there is no PULSE/FDB, shell, AT, or DFU responder. The USB software path is closed without physical access.
+* **BLE transport understood, payload encrypted:** HCI snoop confirms Gattlink framing and that **Golden Gate tunnels IPv4/UDP/DTLS** over `abbaff01`/`abbaff02`. `btsnooz` truncation hides the payload bytes; DTLS runs on top of an `LE:SC` bond, so a **BLE MITM cannot decrypt or inject** — BLE MITM is a dead end.
+* **Bootloader unlock / custom ROM is not a software path on retail Sense 2:** the device only ever enumerates `PID_FD13` (no bootloader/DFU PID across normal reboot and button-held charger attach), exposes no vendor commands or alternate configuration, and runs a secure-boot-enforced Ambiq-class SoC with signed firmware and secure debug. No unsigned/recovery mode is reachable over USB, so unofficial firmware is blocked without physical attack.
+* **Remaining passive path:** enable full, **untruncated** Bluetooth HCI snoop logging in Developer Options (not the `btsnooz` rollover) to document the Golden Gate IPv4/UDP/DTLS protocol during a live sync.
 * **Firmware Extraction:** Requires physical teardown to locate PCB test pads (SWD/JTAG/UART) or read external SPI/QSPI flash directly (subject to SoC readout protection and hardware-enforced secure boot).

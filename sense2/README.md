@@ -22,6 +22,9 @@ that the pipe is dead. The bulk OUT endpoint still completes/ACKs host writes.
   descriptors, bus-level captures, BLE GATT map).
 - `ble_dump.py` / `ble_read.py` — BLE GATT enumeration and unauthenticated reads
   via `bleak`.
+- `parse_btsnoop.py` — decodes `btsnooz_hci.log` (standard btsnoop, H4→ACL→L2CAP→ATT)
+  and summarises ATT traffic by handle (confirms Goldengate `abbaff01`/`abbaff02`
+  and the Gattlink framing).
 - `tools/parse_usbpcap.py` — minimal USBPcap `.pcap` parser (device descriptors,
   per-endpoint URB counts, payload samples).
 - `tools/capture_usb_probe.py` — captures `\\.\USBPcap1` while writing a

@@ -4,6 +4,9 @@
 **Target Device:** Fitbit Sense 2 (Codename: `rhea`)  
 **Goal:** Software/protocol reconnaissance from Windows PC (USB, Serial, BLE)
 
+**Live update:** see [`LIVE_MAPPING.md`](LIVE_MAPPING.md) for the full Golden Gate
+route sweep, protocol tables, and targeted write tests.
+
 
 ## 1. Device Identification
 

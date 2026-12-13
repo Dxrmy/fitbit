@@ -22,6 +22,8 @@ explains what is and isn't possible and walks through reproduction end to end.
   (BOOTSTRAP and full `MD-` extraction), route table, decoded schemas, ideas.
 - `reconnaissance_report.md` - raw device/transport report (identity, USB
   descriptors, bus captures, BLE GATT map, BOOTSTRAP session).
+- [`LIVE_MAPPING.md`](LIVE_MAPPING.md) - live Golden Gate route sweep, mobile-data
+  protocol tables, assistant/Switchboard schemas, and targeted write-test results.
 - `dtls_psk.py` - ctypes OpenSSL 3 DTLS 1.2 PSK server. Keys come from the
   environment (`SENSE2_MD_ID`/`SENSE2_MD_KEY`, optional `SENSE2_MD2_*`,
   `SENSE2_ALLOW_BOOTSTRAP`); nothing is hardcoded except the public BOOTSTRAP key.

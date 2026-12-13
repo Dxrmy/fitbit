@@ -12,6 +12,9 @@ CoAP protocol called Golden Gate. The watch will happily start a session with th
 downloadable from Fitbit's own API with a normal Google login. Grab that key and you
 get the same CoAP access the phone app has.
 
+For the current live route map, protocol tables, and targeted write-test
+results, see [`LIVE_MAPPING.md`](LIVE_MAPPING.md).
+
 
 ## Overview & Honest Scope
 

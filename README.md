@@ -31,7 +31,8 @@ Two things make it reachable:
    that key you get phone-equivalent CoAP access.
 
 The detailed writeup, the route table, and step-by-step reproduction are in
-[`sense2/GUIDE.md`](sense2/GUIDE.md).
+[`sense2/GUIDE.md`](sense2/GUIDE.md). The live route sweep, protocol tables, and
+targeted write-test results are in [`sense2/LIVE_MAPPING.md`](sense2/LIVE_MAPPING.md).
 
 ## USB developer bridge
 
@@ -41,7 +42,7 @@ you FDB JSON-RPC (eval/REPL, screenshots, heap snapshots, app contents).
 
 ```sh
 git clone https://github.com/Dxrmy/fitbit-sense2-re
-cd fitbit/usb
+cd fitbit-sense2-re/usb
 npm install --ignore-scripts
 node fbusb.js list
 ```

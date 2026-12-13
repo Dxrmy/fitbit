@@ -81,7 +81,7 @@ sudo udevadm control --reload-rules
 # unplug/replug the watch
 
 git clone https://github.com/Dxrmy/fitbit-sense2-re
-cd fitbit/usb
+cd fitbit-sense2-re/usb
 npm install --ignore-scripts
 node fbusb.js list
 ```
@@ -91,7 +91,7 @@ node fbusb.js list
 ```sh
 brew install node libusb
 git clone https://github.com/Dxrmy/fitbit-sense2-re
-cd fitbit/usb
+cd fitbit-sense2-re/usb
 npm install --ignore-scripts
 node fbusb.js list
 ```
@@ -104,7 +104,7 @@ node fbusb.js list
 - Then:
   ```powershell
   git clone https://github.com/Dxrmy/fitbit-sense2-re
-  cd fitbit\usb
+  cd fitbit-sense2-re\usb
   npm install --ignore-scripts
   node fbusb.js list
   ```

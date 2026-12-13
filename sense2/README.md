@@ -22,9 +22,14 @@ that the pipe is dead. The bulk OUT endpoint still completes/ACKs host writes.
   descriptors, bus-level captures, BLE GATT map).
 - `ble_dump.py` / `ble_read.py` — BLE GATT enumeration and unauthenticated reads
   via `bleak`.
-- `parse_btsnoop.py` — decodes `btsnooz_hci.log` (standard btsnoop, H4→ACL→L2CAP→ATT)
-  and summarises ATT traffic by handle (confirms Goldengate `abbaff01`/`abbaff02`
-  and the Gattlink framing).
+- `parse_btsnoop.py` / `dump_goldengate.py` — decode `btsnooz_hci.log` (standard btsnoop,
+  H4→ACL→L2CAP→ATT) and dump Goldengate frames chronologically
+  (`abbaff01`/`abbaff02`).
+- `extract_routes.py` — register-aware lookback over `OutgoingRequestBuilder` /
+  `addResourceHandler` call sites to recover CoAP URI-Path strings.
+- `dtls_psk.py` / `gg_live.py` — ctypes OpenSSL 3 DTLS 1.2 PSK server plus a
+  Gattlink → IPv4/UDP → DTLS → CoAP driver; completes the `BOOTSTRAP` handshake
+  over BLE and probes the watch's CoAP surface.
 - `tools/parse_usbpcap.py` — minimal USBPcap `.pcap` parser (device descriptors,
   per-endpoint URB counts, payload samples).
 - `tools/capture_usb_probe.py` — captures `\\.\USBPcap1` while writing a

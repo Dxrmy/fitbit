@@ -161,7 +161,55 @@ Android's `btsnooz` rollover file is a standard **btsnoop** log (magic `btsnoop\
 
 ---
 
-## 6. Summary & Remaining Research Paths
+## 6. Live Golden Gate Session over BLE (BOOTSTRAP PSK)
+
+A DTLS 1.2 PSK **server** was implemented on the PC (Python `ctypes` over OpenSSL 3: `DTLS_server_method` + `SSL_CTX_set_psk_server_callback`) and driven over the watch's Gattlink service from an **unbonded, unencrypted** BLE connection (`abbaff01`/`abbaff02`, ConfirmationService `ac2f2745` <- `0x00`). Phone Bluetooth was turned off only to free the single Golden Gate slot; the watch's bond to the phone was never touched.
+
+### Bootstrap key (hardcoded in app)
+* `BootstrapTlsKeyResolverKt` (smali): PSK identity `"BOOTSTRAP"` (9 bytes); PSK key `81 06 54 e3 36 ad ca b0 a0 3c 60 f7 4a a0 b6 fb` (matches the public `golden-gate` bootstrap mechanism and `raphaelhauser/fitbit-air-mac`).
+
+### PSK identity / fallback
+* First ClientKeyExchange identity presented by the watch: **`MD-<keyId>-<expiry>`** (20 chars = `DTLS_PSK_IDENTITY_SIZE` 0x14 with `'-'` separator, per `MobileDataTlsKeyIdExtKt`).
+* On rejection (`unknown_psk_identity`, 0x73) the watch resets Gattlink and retries with **`BOOTSTRAP`**, which is accepted -> handshake completes (`PSK-AES128-CCM`, DTLS 1.2).
+* The `MD-` key is server-provisioned: `BowieApi` exposes `user/-/devices/device/{encoded-id}/keys.json`; `TlsKeyResolverRegistry` chains `HelloTlsKeyResolver` -> `BootstrapTlsKeyResolver`.
+
+### Gattlink wire format (`xp/gattlink/gg_gattlink.c`)
+* Control: `0x80` = RESET_REQUEST; `0x81` = RESET_COMPLETE followed by `[min_ver][max_ver][max_rx_window][max_tx_window]` (live: `81 00 00 08 08`).
+* Data: bit7=0; bit6=WITH_ACK; bits[4:0]=ACK PSN (or PSN when no ACK); if WITH_ACK a PSN byte follows, then payload. 32-packet window.
+* Golden Gate tunnels IPv4/UDP/DTLS: watch `169.254.0.3` <-> host `169.254.0.2`, UDP 5684.
+
+### CoAP surface under BOOTSTRAP
+GET unless noted:
+
+| path | code | path | code |
+| :--- | :--- | :--- | :--- |
+| `.well-known/core` | `4.04` | `sb/records` | `4.05` (POST `4.01`) |
+| `device/info` | **`2.05`** | `sb/delete-records` | `4.05` (POST `4.01`) |
+| `device/state` | `4.04` | `md/3d02` | `4.05` (POST `4.01`) |
+| `settings` | `4.04` | `md/1802` | `4.04` |
+| `settings/capabilities` | `4.04` | `bond/control` | `4.01` |
+| `sync/config` | `4.01` | `bt/classic/state` | `4.01` |
+| `sync/status` | `4.01` | `bt/classic/configure` | `4.05` (POST `4.01`) |
+| `sync/dump` | **`2.05`** | `tiles/config` | `4.05` (PUT **`2.01`**) |
+| `sync/request` | `4.04` | `wifi/op/status` | `4.04` |
+| `sync/response` | `4.05` (POST `4.12`, PUT `4.08`) | `liveactivity` | `4.01` |
+| `app/inbox` | `4.05` (POST `4.01`) | `events` / `eventsSecure` | `4.04` |
+| `app/inbox/status` | `4.01` | `aspen/info` | `4.04` |
+| `app/outbox` | `4.01` | `alarms` | `4.04` |
+| `app/download/status` | `4.04` | `time` | `4.01` |
+| `sb/reply` | `4.04` | `developer`/`devbridge`/`fdb`/`debug`/`features`/`config`/`apps`/`system`/`logs` | `4.04` |
+
+* `PUT tiles/config` returns **`2.01 Created`** (empty payload) under BOOTSTRAP.
+* `POST` on `app/inbox`, `sb/records`, `sb/delete-records`, `md/3d02`, `bt/classic/configure` returns **`4.01`** (so the GET `4.05` is method-checked before `CoapGroupRequestFilter`).
+* `sync/response` error payloads: POST `4.12` -> `ff 0a15 "gg.proto.errordetails" 10 d801`; PUT `4.08` -> `... 10 f401`.
+
+### 2.05 payloads
+* **device/info** (`64 45 1001 ... ff` + protobuf): field 11 = MAC `<WATCH_BLE_MAC>`, field 12 = battery mV (~4.39 V), field 13 = `100` (%), field 14 = unix timestamp, field 15 = asset string, field 16 = repeated subsystem version submessages, field 17 = `60` (model ID = Sense 2); fields 3/4/5 encode firmware `60.20001.220.31`.
+* **sync/dump**: 1024-byte blockwise megadump; header contains serial `<SERIAL>`, remainder is high-entropy cloud-encrypted sync ciphertext (same architecture as the Fitbit Air).
+
+---
+
+## 7. Summary & Remaining Research Paths
 
 * **Software-side ceiling reached on PC:** USB (`PID_FD13`) is a stock **`CDC-ACM`** port with **no** vendor interface, alt-mode, bootloader or DFU exposure, and direct PC BLE access is restricted to Device Information and idle Golden Gate parameters.
 * **USB is live but closed in normal mode:** bus captures show bulk OUT `0x01` **completes** (device consumes host bytes) while bulk IN `0x81` and interrupt `0x82` **NAK** until a valid Fitbit frame is sent. Correctly framed **PULSE LCP** packets (Configure/Echo/Terminate via `@fitbit/pulse`) got **no response**, and the SDK's `USBSerialDevice` requires the interface string **`CDC-FDB`** whereas this device reports **`CDC-ACM`** — so there is no PULSE/FDB, shell, AT, or DFU responder. The USB software path is closed without physical access.

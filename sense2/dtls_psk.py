@@ -1,0 +1,146 @@
+import ctypes, os, socket, subprocess, sys, threading, time
+from ctypes import c_void_p, c_int, c_uint, c_char_p, c_size_t, POINTER, c_ubyte, CFUNCTYPE
+
+DLL = r"<HOME>\AppData\Local\Programs\Python\Python311\DLLs"
+ssl = ctypes.CDLL(os.path.join(DLL, "libssl-3.dll"))
+crypto = ctypes.CDLL(os.path.join(DLL, "libcrypto-3.dll"))
+
+BOOTSTRAP = bytes.fromhex("810654e336adcab0a03c60f74aa0b6fb")
+
+PSK_CB = CFUNCTYPE(c_uint, c_void_p, c_char_p, POINTER(c_ubyte), c_uint)
+identities_seen = []
+
+def _psk_cb(ssl_ptr, identity, psk, max_len):
+    idb = identity or b""
+    identities_seen.append(idb)
+    print(f"[psk] identity={idb!r} max_len={max_len}", flush=True)
+    key = BOOTSTRAP if idb == b"BOOTSTRAP" else None
+    if key is None:
+        return 0
+    n = min(len(key), max_len)
+    ctypes.memmove(psk, key, n)
+    return n
+
+_cb = PSK_CB(_psk_cb)
+
+ssl.DTLS_server_method.restype = c_void_p
+ssl.SSL_CTX_new.argtypes = [c_void_p]; ssl.SSL_CTX_new.restype = c_void_p
+ssl.SSL_CTX_set_cipher_list.argtypes = [c_void_p, c_char_p]; ssl.SSL_CTX_set_cipher_list.restype = c_int
+ssl.SSL_CTX_set_psk_server_callback.argtypes = [c_void_p, PSK_CB]
+ssl.SSL_new.argtypes = [c_void_p]; ssl.SSL_new.restype = c_void_p
+ssl.SSL_set_accept_state.argtypes = [c_void_p]
+ssl.SSL_set_bio.argtypes = [c_void_p, c_void_p, c_void_p]
+ssl.SSL_do_handshake.argtypes = [c_void_p]; ssl.SSL_do_handshake.restype = c_int
+ssl.SSL_get_error.argtypes = [c_void_p, c_int]; ssl.SSL_get_error.restype = c_int
+ssl.SSL_read.argtypes = [c_void_p, c_char_p, c_int]; ssl.SSL_read.restype = c_int
+ssl.SSL_write.argtypes = [c_void_p, c_char_p, c_int]; ssl.SSL_write.restype = c_int
+ssl.SSL_free.argtypes = [c_void_p]
+ssl.SSL_CTX_free.argtypes = [c_void_p]
+crypto.BIO_s_mem.restype = c_void_p
+crypto.BIO_new.argtypes = [c_void_p]; crypto.BIO_new.restype = c_void_p
+crypto.BIO_write.argtypes = [c_void_p, c_char_p, c_int]; crypto.BIO_write.restype = c_int
+crypto.BIO_read.argtypes = [c_void_p, c_char_p, c_int]; crypto.BIO_read.restype = c_int
+crypto.BIO_ctrl_pending.argtypes = [c_void_p]; crypto.BIO_ctrl_pending.restype = c_size_t
+
+
+class DtlsPskServer:
+    def __init__(self, cipher="PSK-AES128-CCM:PSK-AES128-GCM-SHA256"):
+        self.ctx = ssl.SSL_CTX_new(ssl.DTLS_server_method())
+        assert self.ctx
+        assert ssl.SSL_CTX_set_cipher_list(self.ctx, cipher.encode()) == 1
+        ssl.SSL_CTX_set_psk_server_callback(self.ctx, _cb)
+        self.ssl = ssl.SSL_new(self.ctx)
+        ssl.SSL_set_accept_state(self.ssl)
+        self.rbio = crypto.BIO_new(crypto.BIO_s_mem())
+        self.wbio = crypto.BIO_new(crypto.BIO_s_mem())
+        ssl.SSL_set_bio(self.ssl, self.rbio, self.wbio)
+        self.handshaked = False
+
+    def feed(self, datagram: bytes):
+        crypto.BIO_write(self.rbio, datagram, len(datagram))
+
+    def drain(self):
+        out = []
+        while True:
+            pend = crypto.BIO_ctrl_pending(self.wbio)
+            if pend <= 0:
+                break
+            buf = ctypes.create_string_buffer(pend)
+            n = crypto.BIO_read(self.wbio, buf, pend)
+            if n <= 0:
+                break
+            out.append(buf.raw[:n])
+        return b"".join(out)
+
+    def handshake(self):
+        r = ssl.SSL_do_handshake(self.ssl)
+        if r == 1:
+            self.handshaked = True
+        return r
+
+    def write(self, data: bytes):
+        return ssl.SSL_write(self.ssl, data, len(data))
+
+    def read(self, n=4096):
+        buf = ctypes.create_string_buffer(n)
+        r = ssl.SSL_read(self.ssl, buf, n)
+        if r > 0:
+            return buf.raw[:r]
+        return None
+
+
+def local_test():
+    srv = DtlsPskServer()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 45684))
+    sock.setblocking(False)
+    ossl = r"C:\Program Files\Git\usr\bin\openssl.exe"
+    hexkey = BOOTSTRAP.hex()
+    proc = subprocess.Popen([ossl, "s_client", "-dtls1_2", "-psk", hexkey,
+                             "-psk_identity", "BOOTSTRAP", "-cipher", "PSK-AES128-CCM",
+                             "-connect", "127.0.0.1:45684"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    peer = None
+    t_end = time.time() + 15
+    sent_hello = False
+    got_app = False
+    try:
+        while time.time() < t_end:
+            # send pending DTLS output
+            out = srv.drain()
+            if out and peer:
+                sock.sendto(out, peer)
+            # pump incoming
+            try:
+                data, addr = sock.recvfrom(4096)
+                peer = addr
+                srv.feed(data)
+                srv.handshake()
+            except BlockingIOError:
+                pass
+            if srv.handshaked and not sent_hello:
+                srv.write(b"hello-from-server")
+                sent_hello = True
+            if srv.handshaked and not got_app:
+                app = srv.read()
+                if app:
+                    print("[server] app data:", app, flush=True)
+                    got_app = True
+                    break
+            time.sleep(0.02)
+    finally:
+        # flush final output
+        out = srv.drain()
+        if out and peer:
+            sock.sendto(out, peer)
+        proc.terminate()
+        try:
+            o, _ = proc.communicate(timeout=3)
+        except Exception:
+            proc.kill(); o = b""
+        print("[s_client output]\n", o.decode("utf-8", "replace")[:1500], flush=True)
+        print("handshaked:", srv.handshaked, "identities:", identities_seen, flush=True)
+
+
+if __name__ == "__main__":
+    local_test()

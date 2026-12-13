@@ -277,5 +277,6 @@ async def main():
                 await probe(0x03, path, "PUT")
         rx_task.cancel()
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
 

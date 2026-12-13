@@ -1,52 +1,63 @@
-# Fitbit Sense 2 (`rhea`) — USB / BLE reconnaissance
+# Sense 2 (`rhea`) - Golden Gate / USB / BLE toolkit
 
-Supplementary recon for the **Sense 2** captured while the watch is attached to a
-PC. This complements `../usb/` (which drives the `CDC-FDB` → PULSE → FDB JSON-RPC
-developer bridge).
+Everything for the Sense 2 in one place. **Start with [`GUIDE.md`](GUIDE.md)** - it
+explains what is and isn't possible and walks through reproduction end to end.
 
-## Key point: two USB personalities
+## TL;DR
 
-The same `2687:fd13` device looks different depending on watch state:
-
-| Watch state | Enumeration | Behaviour |
-|---|---|---|
-| Developer Bridge / USB-debugging **OFF** (normal) | stock **CDC-ACM** (`02/02/01` + CDC Data `0A`) | host bulk-OUT is ACKed/consumed; bulk-IN `0x81` + interrupt `0x82` **NAK**; silent to all input |
-| Developer Bridge / USB-debugging **ON** | `CDC-FDB` (see `../usb/`) | PULSE framing on port `0x3e20` → FDB JSON-RPC (eval/REPL/screenshots) |
-
-So "silent USB" means **the FDB/PULSE service isn't running** (dev mode off), not
-that the pipe is dead. The bulk OUT endpoint still completes/ACKs host writes.
+- **BLE Golden Gate works.** A DTLS 1.2 PSK server on the PC completes a session
+  with the watch and speaks CoAP. Under the public `BOOTSTRAP` key you can read
+  `device/info` and `sync/dump`; with the watch's rotating `MD-` key you get
+  phone-equivalent read access (`liveactivity`, `time`, `sync/config`,
+  `sync/status`, `app/inbox/status`, `app/outbox`, `bt/classic/state`,
+  `bond/control`, and more).
+- **USB is closed unless Developer Bridge is on.** In normal mode the watch is a
+  stock `CDC-ACM` that consumes bulk-OUT but never replies (no PULSE/FDB service).
+  With **Settings -> Developer Bridge -> USB debugging** it becomes `CDC-FDB` and
+  `../usb/fbusb.js` works.
 
 ## Files
 
-- `reconnaissance_report.md` — full device/transport report (identity, USB
-  descriptors, bus-level captures, BLE GATT map).
-- `ble_dump.py` / `ble_read.py` — BLE GATT enumeration and unauthenticated reads
-  via `bleak`.
-- `parse_btsnoop.py` / `dump_goldengate.py` — decode `btsnooz_hci.log` (standard btsnoop,
-  H4→ACL→L2CAP→ATT) and dump Goldengate frames chronologically
-  (`abbaff01`/`abbaff02`).
-- `extract_routes.py` — register-aware lookback over `OutgoingRequestBuilder` /
-  `addResourceHandler` call sites to recover CoAP URI-Path strings.
-- `dtls_psk.py` / `gg_live.py` — ctypes OpenSSL 3 DTLS 1.2 PSK server plus a
-  Gattlink → IPv4/UDP → DTLS → CoAP driver; completes the `BOOTSTRAP` handshake
-  over BLE and probes the watch's CoAP surface.
-- `tools/parse_usbpcap.py` — minimal USBPcap `.pcap` parser (device descriptors,
-  per-endpoint URB counts, payload samples).
-- `tools/capture_usb_probe.py` — captures `\\.\USBPcap1` while writing a
-  distinctive 64-byte payload to `COM5`; shows bulk-OUT completions vs IN NAKs.
+- [`GUIDE.md`](GUIDE.md) - the writeup: scope, security gaps used, reproduction
+  (BOOTSTRAP and full `MD-` extraction), route table, decoded schemas, ideas.
+- `reconnaissance_report.md` - raw device/transport report (identity, USB
+  descriptors, bus captures, BLE GATT map, BOOTSTRAP session).
+- `dtls_psk.py` - ctypes OpenSSL 3 DTLS 1.2 PSK server. Keys come from the
+  environment (`SENSE2_MD_ID`/`SENSE2_MD_KEY`, optional `SENSE2_MD2_*`,
+  `SENSE2_ALLOW_BOOTSTRAP`); nothing is hardcoded except the public BOOTSTRAP key.
+- `gg_live.py` - Gattlink -> IPv4/UDP -> DTLS -> CoAP driver and route prober.
+- `md_probe.py` - read-only authenticated probe (decodes `liveactivity`, `time`,
+  `sync/config`, ... and ACKs unsolicited watch requests).
+- `ble_dump.py` / `ble_read.py` - GATT enumeration and unauthenticated reads.
+- `parse_btsnoop.py` / `dump_goldengate.py` - decode `btsnooz_hci.log` and dump
+  Golden Gate frames.
+- `extract_routes.py` - recover CoAP URI-Path strings from APK smali.
+- `tools/avd_bowie_hook.js` + `tools/avd_bowie_hook_runner.py` - Frida hook that
+  dumps `keys.json` from a rooted `google_apis` AVD (see GUIDE path B).
+- `tools/parse_usbpcap.py` / `tools/capture_usb_probe.py` - USB bus-level helpers.
 
-## Bus-level evidence (USBPcap 1.5.4, `\\.\USBPcap1`)
+## Quick start
 
-- Descriptor: single config, 75 bytes (46 standard + 29 CDC functional: IAD,
-  Header 1.10, ACM `0x06`, Union, Call Mgmt). No vendor / DFU / alt-mode.
-- Host applies `SET_LINE_CODING` = **115200 8N1**, `SET_CONTROL_LINE_STATE` (DTR/RTS).
-- Bulk OUT `0x01`: **completes, device consumes host bytes**.
-- Bulk IN `0x81` + interrupt `0x82`: **NAK** (no data) until a valid frame.
-- Idle port sits in **USB selective-suspend** (why passive probes show `0 URBs`);
-  a real replug wakes it.
+BOOTSTRAP mode (no account, no AVD):
+
+```powershell
+$env:SENSE2_ALLOW_BOOTSTRAP = "1"
+python gg_live.py
+```
+
+Full `MD-` session: follow Path B in [`GUIDE.md`](GUIDE.md), then:
+
+```powershell
+$env:SENSE2_MD_ID = "MD-<keyid_hex>-<expiry_hex>"
+$env:SENSE2_MD_KEY = "<16-byte hex>"
+$env:SENSE2_ALLOW_BOOTSTRAP = "0"
+python md_probe.py
+```
+
+Keep keys local. Nothing in this repo contains a real PSK, address, or account id.
 
 ## Hardware
 
-Ambiq Apollo4 Plus (Cortex-M4F, MRAM, secure boot / secure debug / OTP). No
-public bootloader unlock; wired USB update + SWD/fault-injection are the
-realistic firmware paths. See `../usb/README.md` for the RE roadmap.
+Ambiq Apollo4 Plus (Cortex-M4F, MRAM, secure boot / secure debug / OTP). The
+Golden Gate access here is protocol-level; firmware extraction would need physical
+access (SWD/SPI or fault injection). See `../usb/README.md` for the USB side.

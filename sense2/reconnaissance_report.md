@@ -163,6 +163,8 @@ Android's `btsnooz` rollover file is a standard **btsnoop** log (magic `btsnoop\
 
 ## 6. Live Golden Gate Session over BLE (BOOTSTRAP PSK)
 
+> A full **MD-** authenticated session was later established from the PC - see [`GUIDE.md`](GUIDE.md). The BOOTSTRAP details below remain accurate.
+
 A DTLS 1.2 PSK **server** was implemented on the PC (Python `ctypes` over OpenSSL 3: `DTLS_server_method` + `SSL_CTX_set_psk_server_callback`) and driven over the watch's Gattlink service from an **unbonded, unencrypted** BLE connection (`abbaff01`/`abbaff02`, ConfirmationService `ac2f2745` <- `0x00`). Phone Bluetooth was turned off only to free the single Golden Gate slot; the watch's bond to the phone was never touched.
 
 ### Bootstrap key (hardcoded in app)
@@ -211,9 +213,10 @@ GET unless noted:
 
 ## 7. Summary & Remaining Research Paths
 
-* **Software-side ceiling reached on PC:** USB (`PID_FD13`) is a stock **`CDC-ACM`** port with **no** vendor interface, alt-mode, bootloader or DFU exposure, and direct PC BLE access is restricted to Device Information and idle Golden Gate parameters.
-* **USB is live but closed in normal mode:** bus captures show bulk OUT `0x01` **completes** (device consumes host bytes) while bulk IN `0x81` and interrupt `0x82` **NAK** until a valid Fitbit frame is sent. Correctly framed **PULSE LCP** packets (Configure/Echo/Terminate via `@fitbit/pulse`) got **no response**, and the SDK's `USBSerialDevice` requires the interface string **`CDC-FDB`** whereas this device reports **`CDC-ACM`** — so there is no PULSE/FDB, shell, AT, or DFU responder. The USB software path is closed without physical access.
-* **BLE transport understood, payload encrypted:** HCI snoop confirms Gattlink framing and that **Golden Gate tunnels IPv4/UDP/DTLS** over `abbaff01`/`abbaff02`. `btsnooz` truncation hides the payload bytes; DTLS runs on top of an `LE:SC` bond, so a **BLE MITM cannot decrypt or inject** — BLE MITM is a dead end.
-* **Bootloader unlock / custom ROM is not a software path on retail Sense 2:** the device only ever enumerates `PID_FD13` (no bootloader/DFU PID across normal reboot and button-held charger attach), exposes no vendor commands or alternate configuration, and runs a secure-boot-enforced Ambiq-class SoC with signed firmware and secure debug. No unsigned/recovery mode is reachable over USB, so unofficial firmware is blocked without physical attack.
-* **Full passive capture is blocked on retail:** the production Pixel 10 (Android 17, `user` build) clamps `bluetooth_hci_snoop_log=2` back to the filtered `btsnooz` writer (no `btsnoop_hci.log`), so the Golden Gate IPv4/UDP/DTLS bytes stay truncated. Untruncated HCI requires a `userdebug`/`eng` build or root — both out of scope on this device.
-* **Firmware Extraction:** Requires physical teardown to locate PCB test pads (SWD/JTAG/UART) or read external SPI/QSPI flash directly (subject to SoC readout protection and hardware-enforced secure boot).
+* **MD- authenticated Golden Gate session achieved (see `GUIDE.md`):** a DTLS 1.2 PSK server on the PC, driven over Gattlink from an unbonded BLE connection, completes a handshake with the watch's rotating `MD-` PSK. Under `MD-`, routes that returned `4.01` with BOOTSTRAP return `2.05`: `liveactivity`, `time`, `sync/config`, `sync/status`, `app/inbox/status`, `app/outbox`, `bt/classic/state`, `bond/control`.
+* **The `MD-` key is still served by the cloud:** `GET https://android-api.fitbit.com/1/user/-/devices/device/{encodedId}/keys.json` returns the watch's primary/secondary keys for a Google-signed-in account (verified on a Bluetooth-less emulator). The phone app stores them Keystore-wrapped; we extracted them from the app inside a rooted emulator, without touching the paired phone.
+* **USB is closed in normal mode:** bulk OUT `0x01` completes but bulk IN `0x81` / interrupt `0x82` NAK, PULSE LCP gets no response, and the SDK requires the interface string `CDC-FDB` while the device reports `CDC-ACM`. USB access requires the watch-side Developer Bridge to be ON.
+* **Bootloader unlock / custom ROM is not a software path on retail Sense 2:** the device only enumerates `PID_FD13` (no DFU/bootloader PID), exposes no vendor commands, and runs a secure-boot-enforced Ambiq-class SoC with signed firmware and secure debug. This work is protocol-level CoAP control, not a firmware jailbreak.
+* **Passive HCI capture is still truncated on retail:** the production phone clamps the snoop log to filtered `btsnooz`, but this no longer blocks the work - we drove the protocol live from the PC instead.
+* **Firmware extraction:** requires physical teardown (SWD/JTAG/UART) or reading SPI/QSPI flash (subject to readout protection and secure boot).
+* **Next to test:** whether `app/inbox` over an `MD-` session accepts a custom `.fba`/app bundle and how the watch validates it (not yet confirmed).

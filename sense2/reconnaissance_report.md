@@ -1,10 +1,9 @@
-# Fitbit Sense 2 (`rhea`) — Reconnaissance & Dump Report
+# Fitbit Sense 2 (`rhea`) - Reconnaissance & Dump Report
 
 **Date:** December 12, 2026  
 **Target Device:** Fitbit Sense 2 (Codename: `rhea`)  
 **Goal:** Software/protocol reconnaissance from Windows PC (USB, Serial, BLE)
 
----
 
 ## 1. Device Identification
 
@@ -21,7 +20,6 @@
 | **BLE MAC Address** | `<WATCH_BLE_MAC>` | BLE Scanner |
 | **Advertised BLE UUID** | `0000fd62-0000-1000-8000-00805f9b34fb` | BLE Advertisement |
 
----
 
 ## 2. USB Enumeration & Probing
 
@@ -33,7 +31,7 @@
 * **Driver / Service:** `USB Composite Device` (`usbccgp`)
 * **Location Info:** `Port_#0003.Hub_#0001`
 
-### Interface 0 (`MI_00`) — CDC-ACM Serial Port
+### Interface 0 (`MI_00`) - CDC-ACM Serial Port
 * **InstanceId:** `USB\VID_2687&PID_FD13&MI_00\9&DD489C5&0&0000`
 * **Hardware IDs:** `USB\VID_2687&PID_FD13&REV_1010&MI_00`, `USB\VID_2687&PID_FD13&MI_00`
 * **Compatible IDs:** `USB\COMPAT_VID_2687&Class_02&SubClass_02&Prot_00` (USB CDC-ACM)
@@ -42,7 +40,7 @@
 * **Driver / Service:** `USB Serial Device` (`usbser`)
 
 ### USB & Serial Test Results
-* **Interactive Serial Probe (`COM5`, 115200 8N1, DTR/RTS enabled):** Sent `\r\nhelp\r\n` — **no response** (silent).
+* **Interactive Serial Probe (`COM5`, 115200 8N1, DTR/RTS enabled):** Sent `\r\nhelp\r\n` - **no response** (silent).
 * **Connect-Time Burst Capture (`COM5`, 15s window on reconnect):** **No output** printed during early boot or enumeration.
 * **Normal Hard Reboot (hold side button ~10s):** Dropped at `21:44:03`, re-enumerated ~29s later (`21:44:32`) as the exact same `VID_2687&PID_FD13`. No intermediate bootloader/DFU PID observed.
 * **Button-Held Charger Attach:** Unplugged, held side button, snapped charger on (`21:47:01`), rebooted (`21:47:05`), re-enumerated ~29s later (`21:47:34`) as `VID_2687&PID_FD13`. No bootloader/DFU PID observed.
@@ -70,17 +68,15 @@ Bidirectional probe while writing a 64-byte `DE AD BE EF …` payload to `COM5`:
 
 ### USB PULSE / Developer-Bridge Framing Test
 * The `@fitbit` SDK `USBSerialDevice` transport only activates when the CDC interface string is **`CDC-FDB`** (Fitbit Debug Bridge). This device advertises **`CDC-ACM`**, so the FDB/PULSE responder is not enabled in normal firmware.
-* Regardless, correctly framed **PULSE** packets were sent over `COM5` using Google's `@fitbit/pulse` framing — `0x00 + COBS(PPP[proto 0xC021] + CRC32-LE) + 0x00` — including LCP **Configure-Request**, **Echo-Request**, and **Terminate-Request**.
+* Regardless, correctly framed **PULSE** packets were sent over `COM5` using Google's `@fitbit/pulse` framing - `0x00 + COBS(PPP[proto 0xC021] + CRC32-LE) + 0x00` - including LCP **Configure-Request**, **Echo-Request**, and **Terminate-Request**.
 * **Result:** zero bytes returned on bulk IN `0x81` for every probe. Combined with the bus-level NAKs, this confirms there is **no PULSE/FDB, shell, AT, or DFU responder** in normal `CDC-ACM` operation.
 
----
 
 ## 3. Official SDK & Developer Bridge Status
 
 * **Developer Portal (`gam.fitbit.com`):** Retired on **November 28, 2026** (redirects to Google Health). Accounts cannot be newly flagged to enable the hidden Developer Bridge menu on the phone app or watch.
 * **Fitbit CLI (`@fitbit/sdk-cli@1.8.0-pre.10` with `FITBIT_QA_COMMANDS=1`):** Blocked at login. Legacy Fitbit Web API and OAuth 2.0 flows were retired on **October 30, 2026**, preventing CLI authentication.
 
----
 
 ## 4. BLE GATT Service & Characteristic Map
 
@@ -125,14 +121,13 @@ Android's `btsnooz` rollover file is a standard **btsnoop** log (magic `btsnoop\
 
 * **ATT handles:** phone→watch writes land on **`0x0052`** = `abbaff01` (RX, `write-without-response`); watch→phone notifies on **`0x0054`** = `abbaff02` (TX, `notify`), with 1:1 counts (161 writes / 162 notifies).
 * **Gattlink framing (confirmed against Fitbit's open-source `goldengate` stack):**
-  * `0x80` / `0x81 00 00` — link **reset / window negotiation**.
-  * `0x4X` (single byte) — **ACK** (high nibble `0x4` = ACK, low nibble = sequence).
-  * `NN 45 00` — a **data packet**: `seq=NN` followed by payload `0x45 0x00`, the **first two bytes of an IPv4 header**.
+  * `0x80` / `0x81 00 00` - link **reset / window negotiation**.
+  * `0x4X` (single byte) - **ACK** (high nibble `0x4` = ACK, low nibble = sequence).
+  * `NN 45 00` - a **data packet**: `seq=NN` followed by payload `0x45 0x00`, the **first two bytes of an IPv4 header**.
 * **Golden Gate tunnels IPv4/UDP/DTLS over Gattlink.** The frames only *appear* to be 3 bytes because **Android's `btsnooz` log intentionally truncates ACL/ATT payloads**, hiding the rest of the IPv4/UDP/DTLS bytes.
 * **Crypto:** the tunnel carries **DTLS on top of an `LE:SC` (Secure Connections) bond** (`keySize=16`). Because DTLS sits *inside* the SC-assured tunnel, a BLE man-in-the-middle cannot read or forge application traffic → **BLE MITM is a dead end.**
 * **Not captured:** only link/keepalive traffic was present (truncated), so the actual Golden Gate app/auth handshake was not visible. Forcing `bluetooth_hci_snoop_log=2` on the retail Pixel 10 (Android 17, user build) **still produced only the filtered `btsnooz` writer** (no `btsnoop_hci.log`); the full/untruncated HCI path is clamped on non-debuggable builds, so complete protocol capture is not reachable without a `userdebug`/`eng` build or root.
 
----
 
 ## 5. Unauthenticated BLE Read Dump
 
@@ -140,7 +135,7 @@ Android's `btsnooz` rollover file is a standard **btsnoop** log (magic `btsnoop\
 | :--- | :--- | :--- | :--- |
 | `00002a00-...` | `53656e73652032` | `'Sense 2'` | Device Name |
 | `00002a01-...` | `0000` | `\x00\x00` | Appearance |
-| `00002a04-...` | `ffffffff0000c800` | — | Preferred Connection Parameters |
+| `00002a04-...` | `ffffffff0000c800` | - | Preferred Connection Parameters |
 | `00002aa6-...` | `00` | `\x00` | Central Address Resolution |
 | `00002a29-...` | `466974626974` | `'Fitbit'` | Manufacturer Name |
 | `00002a24-...` | `3630` | `'60'` | Model Number (`rhea`) |
@@ -148,18 +143,17 @@ Android's `btsnooz` rollover file is a standard **btsnoop** log (magic `btsnoop\
 | `00002a27-...` | *(empty)* | `''` | Hardware Revision |
 | `00002a26-...` | `36302e32303030312e3232302e3331` | `'60.20001.220.31'` | Firmware Revision |
 | `00002a28-...` | *(empty)* | `''` | Software Revision |
-| `00002a23-...` | `0000000000000000` | — | System ID |
-| `00002a2a-...` | `00` | — | Regulatory Certification Data |
-| `00002a50-...` | `00000000000000` | — | PnP ID |
-| `abbafd01-...` | `0c000000c0030f0200` | — | Golden Gate Link Config (interval/latency/timeout/MTU) |
-| `abbafd02-...` | `00000000000000` | — | Golden Gate Link Status (idle/unbonded) |
+| `00002a23-...` | `0000000000000000` | - | System ID |
+| `00002a2a-...` | `00` | - | Regulatory Certification Data |
+| `00002a50-...` | `00000000000000` | - | PnP ID |
+| `abbafd01-...` | `0c000000c0030f0200` | - | Golden Gate Link Config (interval/latency/timeout/MTU) |
+| `abbafd02-...` | `00000000000000` | - | Golden Gate Link Status (idle/unbonded) |
 | `abbafd03-...` | *ERR* | `GATT Error 5: Insufficient Authentication` | Requires encrypted BLE bond |
-| `ac2f0145-...` | `ac2f274581824be591e02992e6b40ebb` | — | Static 16-byte UUID pointing to `ac2f2745-...` |
+| `ac2f0145-...` | `ac2f274581824be591e02992e6b40ebb` | - | Static 16-byte UUID pointing to `ac2f2745-...` |
 | `4eee1c03-...` | *ERR* | `GATT Error 0x85 (133)` | Application-specific error (unauthenticated/out-of-state) |
 | `4eee1c06-...` | *(empty)* | `''` | Empty until session active |
 | `4eee1c07-...` | *(empty)* | `''` | Empty until session active |
 
----
 
 ## 6. Live Golden Gate Session over BLE (BOOTSTRAP PSK)
 
@@ -209,7 +203,6 @@ GET unless noted:
 * **device/info** (`64 45 1001 ... ff` + protobuf): field 11 = MAC `<WATCH_BLE_MAC>`, field 12 = battery mV (~4.39 V), field 13 = `100` (%), field 14 = unix timestamp, field 15 = asset string, field 16 = repeated subsystem version submessages, field 17 = `60` (model ID = Sense 2); fields 3/4/5 encode firmware `60.20001.220.31`.
 * **sync/dump**: 1024-byte blockwise megadump; header contains serial `<SERIAL>`, remainder is high-entropy cloud-encrypted sync ciphertext (same architecture as the Fitbit Air).
 
----
 
 ## 7. Summary & Remaining Research Paths
 

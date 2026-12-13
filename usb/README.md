@@ -1,4 +1,4 @@
-# Fitbit Sense 2 — direct USB debug notes
+# Fitbit Sense 2 - direct USB debug notes
 
 ## TL;DR
 
@@ -24,7 +24,7 @@
 
 | Request | Result |
 |---|---|
-| `POST https://api.fitbit.com/oauth2/token` | `410 Gone` — legacy OAuth decommissioned 2026-10-30 |
+| `POST https://api.fitbit.com/oauth2/token` | `410 Gone` - legacy OAuth decommissioned 2026-10-30 |
 | `GET https://api.fitbit.com/1/user/-/developer-relay/hosts.json` | `401` (relay alive, needs token) |
 | `wss://027-v3-api-soa.fitbit.com:443/dbridge/` | `426 Upgrade Required` (relay alive) |
 
@@ -36,7 +36,7 @@ CLI login is a dead end.
 - **SoC:** Ambiq Apollo4 Plus (per TechInsights teardown / arkivo spec data).
 - **Security:** Secure Boot, secure OTA/wired update, secure debug, OTP key storage.
 - **USB:** The Apollo4 Plus datasheet says USB is "only supported for firmware
-  updates" — so the wired update/recovery path is worth investigating.
+  updates" - so the wired update/recovery path is worth investigating.
 - **OS:** Fitbit OS (proprietary RTOS), not Android/Wear OS. No public source,
   no known unlock, no third-party native app support on Sense 2.
 
@@ -48,7 +48,7 @@ charger with **Settings → Developer Bridge → USB debugging** enabled.
 ### Which cable?
 
 The Sense 2 has no exposed USB port. Its only external connection is the
-magnetic 4-pin charging connector on the back — and that connector is also the
+magnetic 4-pin charging connector on the back - and that connector is also the
 USB port. The stock Fitbit cable (e.g. model 79-FB174RCC) is a normal USB cable
 on the other end: USB-A (or USB-C) at the PC, magnetic pogo connector at the
 watch. Two pins carry power and two carry USB `D+`/`D-`, which is how the watch
@@ -64,7 +64,7 @@ Caveats:
 - Some USB hubs, charge-only ports, or bad cables will also fail. Plug straight
   into the PC if possible.
 - Quick test: with the watch connected and USB debugging on, run
-  `lsusb | grep 2687` (Linux) — you want `2687:fd13`. On Windows, Device Manager
+  `lsusb | grep 2687` (Linux) - you want `2687:fd13`. On Windows, Device Manager
   should show a new USB device (possibly "unknown" until a WinUSB/libusb driver
   is bound).
 - The watch normally only enables the USB device interface while it is powered
@@ -80,7 +80,7 @@ EOF
 sudo udevadm control --reload-rules
 # unplug/replug the watch
 
-git clone https://github.com/Dxrmy/fitbit
+git clone https://github.com/Dxrmy/fitbit-sense2-re
 cd fitbit/usb
 npm install --ignore-scripts
 node fbusb.js list
@@ -90,7 +90,7 @@ node fbusb.js list
 
 ```sh
 brew install node libusb
-git clone https://github.com/Dxrmy/fitbit
+git clone https://github.com/Dxrmy/fitbit-sense2-re
 cd fitbit/usb
 npm install --ignore-scripts
 node fbusb.js list
@@ -103,7 +103,7 @@ node fbusb.js list
   commonly used; select the Fitbit device and bind WinUSB/libusbK).
 - Then:
   ```powershell
-  git clone https://github.com/Dxrmy/fitbit
+  git clone https://github.com/Dxrmy/fitbit-sense2-re
   cd fitbit\usb
   npm install --ignore-scripts
   node fbusb.js list

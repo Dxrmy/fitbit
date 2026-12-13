@@ -1,7 +1,7 @@
 # Hacking the Fitbit Sense 2: from a locked retail watch to full Golden Gate CoAP control
 
 This is the story of how we got a retail Sense 2 to talk to a laptop as if the laptop
-were the phone app -- no root, no custom firmware, and without unpairing the watch.
+were the phone app - no root, no custom firmware, and without unpairing the watch.
 It is written so that anyone with a Sense 2, a PC with Bluetooth, and some patience
 can reproduce it. Everything here was done on hardware we own, for interoperability
 and research.
@@ -12,21 +12,20 @@ CoAP protocol called Golden Gate. The watch will happily start a session with th
 downloadable from Fitbit's own API with a normal Google login. Grab that key and you
 get the same CoAP access the phone app has.
 
----
 
 ## Overview & Honest Scope
 
 ### What we cracked
 
 - A **full Golden Gate CoAP session** against the Sense 2 over BLE, authenticated
-  with the watch's own rotating `MD-` PSK -- i.e. *phone-equivalent* access to the
+  with the watch's own rotating `MD-` PSK - i.e. *phone-equivalent* access to the
   watch's CoAP resource tree.
 - **Without rooting the phone** and **without unpairing the watch**.
 - Read access to live activity (steps, distance, calories), device info, sync
   config/status, clock, bond state, classic-BT state, app inbox/outbox status, and
   the encrypted sync megadump.
 - The `MD-` key itself, extracted from the phone app's own `keys.json` API call
-  running inside a rooted *emulator* -- your real phone is untouched.
+  running inside a rooted *emulator* - your real phone is untouched.
 
 ### What is still locked
 
@@ -45,13 +44,12 @@ get the same CoAP access the phone app has.
 Fitbit's official device SDK lived at `gam.fitbit.com`, and that developer portal
 was retired on **28 November 2026** (it now redirects to Google Health). Without the
 portal you cannot flag an account as an "SDK developer", and without that flag the
-phone app hides its Developer menu -- which is the only thing that turns on the
+phone app hides its Developer menu - which is the only thing that turns on the
 watch's Developer Bridge. And without Developer Bridge, the watch's USB port stays a
 plain `CDC-ACM` serial device: it accepts bytes but never answers, because the
 PULSE/FDB debug service simply is not running. So the official door (USB debug over
 `CDC-FDB`) is shut for a normal account. We went in through the window instead.
 
----
 
 ## Architecture & the security gaps we used
 
@@ -75,7 +73,7 @@ Three weak spots made the bypass clean:
 
 ### 1. Unencrypted ConfirmationService + unbonded BOOTSTRAP downgrade
 
-Any BLE central -- bonded or not -- can connect and read `ac2f0145`, which returns a
+Any BLE central - bonded or not - can connect and read `ac2f0145`, which returns a
 16-byte ephemeral UUID. Writing a single `0x00` to that ephemeral characteristic
 "confirms" the GATT database and lets you start Gattlink (`0x80` -> `81 00 00 08 08`).
 No BLE link encryption is required.
@@ -97,7 +95,7 @@ session that exposes `device/info` and the encrypted `sync/dump`.
 Under BOOTSTRAP, `CoapGroupRequestFilter` correctly returns `4.01 Unauthorized` for
 almost everything sensitive. One standout exception: a `PUT` to `tiles/config` was
 accepted with `2.01 Created` (empty body) even on the bootstrap session. That is an
-architectural observation worth noting -- the tile-layout resource did not enforce the
+architectural observation worth noting - the tile-layout resource did not enforce the
 same group check as its neighbours. It is documented here for completeness; this repo
 does **not** ship a write or "griefing" script for it.
 
@@ -107,7 +105,7 @@ simple auth failure.)
 
 ### 3. Zero certificate pinning + a still-live `keys.json`
 
-The phone app's `networkSecurityConfig` has **no certificate pinning** -- just a
+The phone app's `networkSecurityConfig` has **no certificate pinning** - just a
 big list of local subnets allowed cleartext and system trust anchors. And the Bowie
 API endpoint:
 
@@ -130,7 +128,6 @@ The `MD-` identity is built from that data: `MD-` + uppercase hex of `keyId` +
 `secondaryKey` is the pre-provisioned next rotation, so a capture stays valid across
 one rotation (~30 days).
 
----
 
 ## Step-by-step reproduction
 
@@ -145,7 +142,7 @@ one rotation (~30 days).
   PC. The watch only runs one Golden Gate session at a time, and the phone holds it.
   Turn it back on afterwards.
 
-### Path A -- BOOTSTRAP mode (2 minutes, no AVD, no account)
+### Path A - BOOTSTRAP mode (2 minutes, no AVD, no account)
 
 With the phone's Bluetooth off and the watch nearby:
 
@@ -163,7 +160,7 @@ CoAP codes.
 Expected highlights under BOOTSTRAP: `device/info` = `2.05`, `sync/dump` = `2.05`,
 most sensitive routes `4.01`.
 
-### Path B -- Full `MD-` key extraction (zero phone root, zero unpair)
+### Path B - Full `MD-` key extraction (zero phone root, zero unpair)
 
 1. **Set up the AVD** (rooted `google_apis`, not `playstore`):
 
@@ -185,7 +182,7 @@ most sensitive routes `4.01`.
    ```
 
 4. **Sign in.** Add your Google account in Android Settings, then open Health and
-   sign in. **Skip "Add Device" / pairing** -- you only need the account session.
+   sign in. **Skip "Add Device" / pairing** - you only need the account session.
 
 5. **Find your watch's encodedId.** It lives in the app's local database:
 
@@ -237,7 +234,6 @@ most sensitive routes `4.01`.
 Keep in mind the ~30-day rotation: when the primary expires, swap in the secondary
 (and re-fetch for the next pair).
 
----
 
 ## The complete Sense 2 CoAP surface & what you can build with it
 
@@ -277,10 +273,10 @@ key is exactly what `CoapGroupRequestFilter` checks.
 
 ### Unsolicited watch -> host requests
 
-- `POST /events` -- a varint event code (e.g. `0x72736574` = ASCII "rset").
-- `POST /assistant/t2m` -- vendor protobuf, e.g. `ca06 0608 00 1000 1800` (a nested
+- `POST /events` - a varint event code (e.g. `0x72736574` = ASCII "rset").
+- `POST /assistant/t2m` - vendor protobuf, e.g. `ca06 0608 00 1000 1800` (a nested
   `{1:0,2:0,3:0}` under field 105). This is the Assistant / voice bridge.
-- `POST /md/3d02` -- vendor mux carrying a 16-byte Fitbit UUID (the `...f17b` family),
+- `POST /md/3d02` - vendor mux carrying a 16-byte Fitbit UUID (the `...f17b` family),
   a timestamp, and small state fields.
 
 ### Decoded schemas
@@ -294,7 +290,7 @@ key is exactly what `CoapGroupRequestFilter` checks.
 - **`time`**: 1 unix timestamp, 2 and 3 additional varints (likely zone/DST state;
   not yet named).
 - **`sync/config`** (`SyncConfig$Config`): nested `background { individual { enabled, interval } }`
-  -- observed `enabled=1, interval=900` seconds.
+  - observed `enabled=1, interval=900` seconds.
 - **`sync/status`** (`SyncStatus$Status`): nested status varint (observed `0`).
 - **`bt/classic/state`**: 1 = state, 3 = 6-byte classic address.
 - **`bond/control`** (`BondControl$Control`): 1 = bond state (observed `0`).
@@ -319,7 +315,6 @@ With a phone-equivalent CoAP session you can:
 
 It is a genuinely powerful foothold. It is just not a firmware jailbreak.
 
----
 
 *Keep every key and identifier local. Nothing in this repository contains your PSKs,
-your watch's address, or your account details -- and it should stay that way.*
+your watch's address, or your account details - and it should stay that way.*

@@ -40,7 +40,7 @@ The USB path still works *only* when the watch is in `CDC-FDB` mode, i.e.
 you FDB JSON-RPC (eval/REPL, screenshots, heap snapshots, app contents).
 
 ```sh
-git clone https://github.com/Dxrmy/fitbit
+git clone https://github.com/Dxrmy/fitbit-sense2-re
 cd fitbit/usb
 npm install --ignore-scripts
 node fbusb.js list

@@ -1,6 +1,6 @@
 import os, re, sys
 
-ROOT = r"<HOME>\AppData\Local\Temp\opencode\fitbitapk\decoded_full"
+ROOT = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("DECODED_ROOT", "decoded_full")
 
 init_re = re.compile(r'invoke-\w+\s+\{([^}]*)\},\s+Lcom/fitbit/goldengate/bindings/coap/data/OutgoingRequestBuilder;-><init>')
 add_re  = re.compile(r'invoke-\w+(?:/range)?\s+\{([^}]*)\},\s+Lcom/fitbit/goldengate/bindings/coap/(?:bindings/coap/)?Endpoint;->addResourceHandler')

@@ -1,7 +1,17 @@
-import ctypes, os, socket, subprocess, sys, threading, time
+import ctypes, glob, os, socket, subprocess, sys, threading, time
 from ctypes import c_void_p, c_int, c_uint, c_char_p, c_size_t, POINTER, c_ubyte, CFUNCTYPE
 
-DLL = r"<HOME>\AppData\Local\Programs\Python\Python311\DLLs"
+def _find_openssl_dir():
+    for d in (os.path.dirname(sys.executable), os.path.join(sys.base_prefix, "DLLs"),
+              os.path.join(sys.base_prefix, "Library", "bin")):
+        if glob.glob(os.path.join(d, "libssl-3*.dll")):
+            return d
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if d and glob.glob(os.path.join(d, "libssl-3*.dll")):
+            return d
+    raise RuntimeError("libssl-3.dll not found")
+
+DLL = _find_openssl_dir()
 ssl = ctypes.CDLL(os.path.join(DLL, "libssl-3.dll"))
 crypto = ctypes.CDLL(os.path.join(DLL, "libcrypto-3.dll"))
 

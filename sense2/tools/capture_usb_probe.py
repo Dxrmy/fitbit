@@ -1,7 +1,7 @@
-import subprocess, time, os, signal, struct
+import subprocess, time, os, signal, struct, tempfile
 from collections import Counter, defaultdict
 EXE=r"C:\Program Files\USBPcap\USBPcapCMD.exe"
-OD=r"<HOME>\AppData\Local\Temp\opencode"
+OD=os.environ.get("USB_CAPTURE_DIR", os.path.join(tempfile.gettempdir(), "opencode"))
 OUT=os.path.join(OD,"final.pcap")
 CREATE_NEW_PROCESS_GROUP=0x00000200
 SIG=bytes([0xDE,0xAD,0xBE,0xEF])*16  # 64

@@ -11,3 +11,17 @@ fdb-*.log
 # Credentials / tokens
 .fitbit-sdk-tokens.json
 .env
+
+# Captures / extracted artifacts
+*.pcap
+*.pcapng
+*.zip
+*.apk
+*.so
+*.dll
+*.bin
+*.db
+btsnoop*
+btsnooz*
+decoded*/
+captures/

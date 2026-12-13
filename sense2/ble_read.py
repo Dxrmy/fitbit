@@ -1,5 +1,7 @@
-import asyncio, bleak
-ADDR = '<WATCH_BLE_MAC>'
+import asyncio, os, bleak
+ADDR = os.environ.get('SENSE2_ADDR', '')
+if not ADDR:
+    raise SystemExit('set SENSE2_ADDR to the watch BLE address')
 async def m():
  async with bleak.BleakClient(ADDR) as c:
   for s in c.services:

@@ -24,6 +24,10 @@ explains what is and isn't possible and walks through reproduction end to end.
   descriptors, bus captures, BLE GATT map, BOOTSTRAP session).
 - [`LIVE_MAPPING.md`](LIVE_MAPPING.md) - live Golden Gate route sweep, mobile-data
   protocol tables, assistant/Switchboard schemas, and targeted write-test results.
+- [`BREAKTHROUGH.md`](BREAKTHROUGH.md) - app/inbox TLV format, assistant/m2t and
+  sb/records write results, voice routes, and the firmware floor summary.
+- `visual_replay.py` - interactive replay of the working visual demos (display
+  card, app launch, popup, caption) with Enter between each step.
 - `dtls_psk.py` - ctypes OpenSSL 3 DTLS 1.2 PSK server. Keys come from the
   environment (`SENSE2_MD_ID`/`SENSE2_MD_KEY`, optional `SENSE2_MD2_*`,
   `SENSE2_ALLOW_BOOTSTRAP`); nothing is hardcoded except the public BOOTSTRAP key.

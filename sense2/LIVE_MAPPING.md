@@ -1,172 +1,471 @@
 # Live Golden Gate mapping and targeted write tests
 
-Everything below was observed over a live `MD-` authenticated DTLS session with a
-Sense 2 from a Windows PC: no bond, no phone root, no unpairing. The phone's
-Bluetooth was disabled over adb only to free the single Golden Gate connection
-slot, and restored immediately after each run.
+This document is the main technical reference for the live Sense 2 work. Everything
+below was observed over a live `MD-` authenticated DTLS 1.2 PSK CoAP session with a
+Sense 2, model id 60, firmware 60.20001.220.31, codename rhea, driven from a Windows
+PC: no bond, no phone root, no unpairing. The phone's Bluetooth was disabled over adb
+only to free the single Golden Gate connection slot, and restored immediately after
+each run.
 
-Stack: BLE GATT -> Gattlink -> IPv4/UDP (port 5684) -> DTLS 1.2 PSK (AES-128-CCM)
--> CoAP. The watch is the DTLS client, the PC is the server.
+Transport stack:
 
-## Full route sweep (1,598 candidate paths)
+```text
+BLE GATT -> Gattlink -> IPv4/UDP port 5684 -> DTLS 1.2 PSK (AES-128-CCM) -> CoAP
+```
 
-Paths probed: every registered route string, all 42 advertised mobile-data
-protocol IDs as `md/<hex>` (zero-padded and unpadded), plus a generated
-route dictionary. Requests were paced at 4 in flight with continuous DTLS
-draining, and every unsolicited watch CON request was ACKed. 1,598 of 1,598
-paths were probed.
+The watch is the DTLS client at 169.254.0.3 and the PC is the server at 169.254.0.2.
+Serial, MAC, identity strings, and hex keys are device specific and are shown as
+`<redacted>` throughout.
 
-Non-4.04 answers (24 distinct routes):
+## Full live CoAP route table (BOOTSTRAP vs MD-)
 
-| Route | Code | Content |
-|---|---|---|
-| `app/outbox`, `app/outbox/` | 2.05 | queued file list (FileMetadata) |
-| `app/inbox` | 4.05 | GET refused, POST only |
-| `app/inbox/status` | 2.05 | empty queue |
-| `bond/control` | 2.05 | `{1:0}` |
-| `bt/classic/configure` | 4.05 | GET refused, POST only |
-| `bt/classic/state` | 2.05 | `{1:0, 3:<6-byte classic addr>}` |
-| `device/info` | 2.05 | model 60, firmware 60.20001.220.31, serial, BLE addr |
-| `liveactivity` | 2.05 | ts, steps, dist, cal, elev, hr, hrConf, dailyAZM, weeklyAZM |
-| `location/hint` | 2.05 | 25-byte location blob (redacted here) |
-| `md/3d02` | 4.05 | GET refused, POST only (app lifecycle) |
-| `md/3e00` | 2.05 | `{1:0}` |
-| `md/4500` | 2.05 | empty (sideloaded app inventory) |
-| `md/606` | 2.05 | 114-byte device info (same shape as device/info) |
-| `md/e02` | 4.05 | GET refused, POST only (device commands) |
-| `pair/display` | 4.05 | PUT only |
-| `sb/records`, `sb/delete-records` | 4.05 | GET refused, POST only |
-| `sync/config` | 2.05 | `{1:{1:1, 2:900}}` |
-| `sync/dump` | 2.05 | 1024-byte dump (header carries the watch wire id, redacted) |
-| `sync/response` | 4.05 | PUT/POST only |
-| `sync/status` | 2.05 | `{1:{1:1}}` |
-| `tiles/config` | 4.05 | GET refused, PUT only |
-| `time` | 2.05 | `{1:unix, 2:tz offset seconds, 3:tz id}` |
-| `voice/settings` | 4.05 | GET refused |
+Each cell is the CoAP response code for a GET unless the Notes column states
+otherwise. `n/p` means the route was not probed in that mode.
 
-Methods confirmed: GET for the 2.05 routes; POST for `app/inbox`, `sb/records`,
-`sb/delete-records`, `bt/classic/configure`, `md/3d02`, `md/e02`; PUT for
-`bond/control`, `tiles/config`, `pair/display`, `sync/response`, `sync/config`,
-`location/hint`; DELETE for `app/outbox/`.
+| Route | BOOTSTRAP | MD- | Notes |
+|---|---|---|---|
+| device/info | 2.05 | 2.05 | identity, firmware, battery, subsystem versions |
+| md/606 | n/p | 2.05 | 114B, same shape as device/info |
+| liveactivity | 4.01 | 2.05 | ts, steps, dist, cal, elev, hr, hrConf, dailyAZM, weeklyAZM |
+| time | 4.01 | 2.05 | {1:unix, 2:tz offset seconds, 3:tz id} |
+| sync/config | 4.01 | 2.05 | {1:{1:1, 2:900}} |
+| sync/status | 4.01 | 2.05 | {1:{1:1}} |
+| sync/dump | 2.05 | 2.05 | 1024B blockwise megadump, header serial redacted |
+| sync/request | 4.04 | 4.04 | watch to phone trigger |
+| sync/response | 4.05 | 4.05 | PUT/POST only, cloud-encrypted payload |
+| app/inbox | 4.05 | 4.05 | POST only, blockwise upload |
+| app/inbox/status | 4.01 | 2.05 | empty queue |
+| app/outbox | 4.01 | 2.05 | queued FileMetadata list |
+| app/outbox/ | 4.01 | 2.05 | same list |
+| app/outbox/<id> | n/p | GET or DELETE | file read with StartOffset, delete with action |
+| app/download/status | 4.04 | 4.04 | install progress poll |
+| bond/control | 4.01 | 2.05 | {1:0} |
+| bt/classic/state | 4.01 | 2.05 | {1:0, 3:<6-byte classic addr>} |
+| bt/classic/configure | 4.05 | 4.05 | POST only |
+| location/hint | n/p | 2.05 | 25-byte location blob, redacted |
+| pair/display | n/p | 4.05 | PUT only |
+| sb/records | 4.05 | 4.05 | GET refused; POST returns 2.04 |
+| sb/delete-records | 4.05 | 4.05 | GET refused; POST returns 2.04 |
+| md/3d02 | 4.05 | 4.05 | POST only; watch pushes app lifecycle |
+| md/1802 | 4.04 | 4.04 | AIS small-data, watch to phone |
+| md/3e00 | 4.04 | 2.05 | {1:0}, watch-hosted, phone never calls it |
+| md/4500 | n/p | 2.05 | sideloaded app inventory |
+| md/4700 | n/p | 4.04 | AudioDevices, orphaned on the phone |
+| md/50602 | n/p | 4.05 | POST only, InteractiveLargeData |
+| md/e02 | 4.05 | 4.05 | POST only, DeviceCommands |
+| md/3401, md/3402, md/3501, md/3601 | n/p | 4.04 | WiFi translators, not hosted here |
+| md/3701 to md/3705 | n/p | 4.04 | WiFi command translators, not hosted here |
+| nfc/result | n/p | 2.05 | GET, TLV reply {tag, data} |
+| nfc/command | n/p | 4.05 | GET refused, POST TLV |
+| assistant/m2t | n/p | 4.05 GET, POST 2.04 | phone to watch |
+| voice/m2t | n/p | 4.05 GET, POST 2.04 | phone to watch |
+| assistant/t2m, voice/t2m | n/p | 4.04 from PC | phone-hosted; watch POSTs to phone |
+| events, eventsSecure | 4.04 | 4.04 | watch to phone events |
+| voice/settings | n/p | 4.05 | POST only |
+| aspen/info, aspen/summary, aspen/saved_devices, aspen/settings/auto_connect | n/p | 4.04 | not hosted on Sense 2 firmware |
+| settings, settings/capabilities | 4.04 | 4.04 | DirectSettings not hosted on Sense 2 |
+| tiles/config | 4.05, PUT 2.01 | 4.05 | PUT only; no write script is shipped |
 
-A `PUT tiles/config` with an empty body returned 2.01 Created under the public
-BOOTSTRAP key. This is recorded as an observation only; no write script is
-shipped here.
+The sweep covers 27 or more live routes. Under `MD-` authentication the large 4.01
+pile from the `BOOTSTRAP` key becomes a clean 2.05, so `MD-` unlocks nearly the whole
+readable surface. The negative results are just as important as the positive ones:
+the 4.04 responses are the proof that DirectSettings (`/settings`,
+`/settings/capabilities`) is not hosted at all, that `aspen/*` is absent, that the
+WiFi translators (`md/3401` through `md/3705`) do not live on this watch, that
+`md/4700` AudioDevices is dead, and that a GET on `md/1802` is refused.
 
-## Observe:0 verdict
+## Working custom vibrating notifications over sb/records
 
-RFC 7641 Observe with a zero-length value was sent to `liveactivity`,
-`sync/status`, `app/inbox/status` and `device/info`. Every response was 2.05
-with no Observe option. The watch does not accept observe subscriptions on these
-resources, so polling GET `liveactivity` is the way to read live HR/steps.
+Once the protobuf wire types are correct, `POST sb/records` returns 2.04 and
+`POST sb/delete-records` returns 2.04. The earlier `4.00 Bad Request` with
+`gg.proto.errordetails` code 764 was a wire type problem, not a schema problem.
+Every swbid typed field in the Switchboard tree is FIXED32 (wire type 5), not a
+varint. Delete ids are fixed32 too; sending a varint delete id returns 4.15 with
+errordetails 0x8006.
 
-## Interactive capture
+Fields that must be written as fixed32:
 
-Five guided 35-second stages (wrist/HR, voice assistant, apps, exercise, tiles)
-with `liveactivity` polled every 10 seconds:
+- `Record.swbid` (field 1)
+- `Configuration.swbid` (field 1)
+- `Expression.swbid` (field 1)
+- `Event.context` (field 2)
 
-- Live HR moved between 67 and 74 bpm, hrConf 2 -> 3, while steps/dist/cal/elev
-  stayed stable. This confirms on-wrist HR is readable over CoAP.
-- The watch pushes `md/3d02` POSTs for each running app, with message states
-  1/3/2/5 in field 3. Field 1 is the app UUID, field 2 an app-specific hash,
-  field 4 zero. Nine app UUIDs were seen:
-  `0000185e`, `000013f7`, `000013ec`, `000013fe`, `9ccccaca`, `0000187c`,
-  `000013f2`, `000013f1`, `000013ee` (all with the `-0000-4000-8000-000000f17b17`
-  suffix).
-- `0000187c` is the FitbitMobile app UUID: the app calls
-  `AppInstallService.apps(packageName)` with it.
-- The watch also pushes `sync/request` `{1:"DEVICE_BGSYNC", 2:<hash>, 3:22|23}`,
-  `events` (event ids seen decoded as "rset" and "aofl"), and `assistant/t2m`
-  `{105:<bytes>}`.
-- `app/outbox` held one 52-byte FileMetadata entry: app UUID `00001854`, fileId 4,
-  fileName `wakeup.dat`. The file itself had been drained by the time of a later
-  pull.
+`Event.swbid` (field 1) is the exception: it is a varint enum-like value, 0x30 for
+activate, 0x31 and 0x32 for dismiss.
 
-## Mobile-data protocol tables
+Verified record layout:
 
-`ProtobufTranslatorsRegistry` maps exactly 10 IDs:
+```text
+Record{1 fixed32 recordId, 2 "0.4.10", 3 Configuration scheduler, 3 Configuration ttl,
+       4 Expression ncom, 4 Expression nce, 4 Expression popup}
+Scheduler Configuration{1 fixed32 cfgId, 32 SchedulerConfiguration{
+    1 varint trigger=IMMEDIATE, 2 Event{1 varint 0x30, 2 fixed32 popupExprId}}}
+TTL Configuration{1 fixed32 cfgId, 33 TimeToLiveConfiguration{
+    1 varint policy (PERMANENT=0, TRANSIENT=1, POSIX_TIMESTAMP=2),
+    optional 2 importance, optional 3 posixTimestamp}}
+NotificationCommonExpression (Expression field 36):
+    1 appId string, 2 color varint, 3 icon varint, 4 appName string,
+    5 title string, 6 content string, 7 timestamp int64, 8 subtitle string,
+    9 notificationTemplate varint, 10 hapticPattern varint
+NotificationCenterExpression (Expression field 37):
+    1 ncomId varint, 2 activate Event, 3 dismiss Event
+PopupExpression (Expression field 34):
+    1 showEvent, 2 hideEvent, 3 genericTemplate,
+    4 notificationTemplate{1 ncomId}, 5 incomingCall, 6 error, 8 trigger
+Delete: POST sb/delete-records body = repeated fixed32 field 1, one per record id
+```
 
-| ID | Translator |
+The hide and dismiss events carry swbid 0x32. The popup hide event is
+`PopupExpression` field 2, and the notification-center dismiss event is
+`NotificationCenterExpression` field 3.
+
+A popup is required for both the visual and the buzz. A record that carries only a
+`NotificationCommonExpression` (with `hapticPattern` set but no `PopupExpression` and
+no `NotificationCenterExpression`) is accepted with 2.04 but renders nothing and does
+not vibrate. In a live test, `hapticPattern` 4 with a scheduler but no popup returned
+2.04 while the operator felt no buzz and saw no UI. Adding a `PopupExpression` is what
+makes both the popup and the haptic fire.
+
+Live hapticPattern results on the wrist:
+
+| Pattern | Result |
 |---|---|
-| 0x3401 | WifiStatusResponseTranslator |
-| 0x3402 | WifiInfoResponseTranslator |
-| 0x3501 | WifiScanTranslator |
-| 0x3601 | WifiConfiguredListTranslator |
-| 0x4700 | AudioDevicesTranslator |
-| 0x4500 | SideloadedAppsTranslatorV2 |
-| 0x3d02 | AppLifecycleEventResponseTranslatorV2 |
-| 0x1802 | SmallDataTranslator |
-| 0x0606 | DeviceInfoTranslator |
-| 0x3b00 | NfcResultTranslator |
+| 0 | silent, means no haptic |
+| 1, 2, 4, 6, 7, 8 | buzz |
+| 3, 5 | accepted but no perceived buzz |
+| 9, 10, 11 | rejected by the watch with 5.00 and gg.proto.errordetails 766 |
+| 12 | accepted with 2.04 but silent |
 
-`md/4500` carries `AppSideloadedList.SideloadedApps { 1: repeated AppInfoEntry
-{ 1: appUuid, 2: appBuildId, 3: appName } }`, translated to a `sideloaded` list
-plus `count`. `md/e02` carries `DeviceCommands.Commands { 1: repeated Command
-{ 1: code int32, 2: payload bytes } }`; the phone only sends code 0x12 (no
-payload). There is no code enum on the phone side.
+So the usable range is 0 through 8, with 0 meaning no haptic. The mapping from pattern
+id to waveform lives in watch firmware, not in the APK.
 
-## Assistant bridge
+Production notifications leave importance unset (0). A silent notification (one with
+the SILENT_NOTIFICATION property present) omits the scheduler and the popup entirely,
+so it has no buzz and no UI.
 
-Resources: `voice/t2m` and `assistant/t2m` (watch to phone), `voice/m2t` and
-`assistant/m2t` (phone to watch). The phone sends `AssistantMobileToTracker`
-messages with POST, raw protobuf body, no content-format option.
+### Icons and templates
 
-`Action` oneof fields: 100 SET_ALERT, 101 DELETE_ALERTS, 102 DELETE_ALERT,
-103 SET_DND, 104 SET_NOTIFICATION_INDICATOR, 105 STOP_CAPTURE, 200 LAUNCH_APP
-(`AssistantCommon.LaunchApp`).
+There is no template map and no haptic map in the APK. `getTemplateId` and
+`getHapticId` are pass-through Integers that are copied straight into the protobuf and
+omitted when null. There is exactly one static app-icon map, in `oww.smali` (class
+`Loww`, field `a`), with 95 entries keyed by Android package id and integer icon ids
+128 (0x80) through 226 (0xE2):
 
-`MobileToTracker` fields: 1 dialog_request_id (string), 2 UXContent, 3 actions,
-4 error_code. `UXContent` fields include 1 audio_responses, 2 voice continuation,
-3 standard view, 101 default display card, 102 list display card, 103 weather
-card. `DefaultDisplayCard` is `{1 title, 2 subtitle, 3 body}`. `AudioResponse` is
-`{1 closed_caption, 2 token, 3 audioSource}`.
+| idx | package | decimal | hex |
+|---|---|---|---|
+| 0 | com.facebook.katana | 133 | 0x85 |
+| 1 | com.facebook.orca | 134 | 0x86 |
+| 2 | com.facebook.mlite | 134 | 0x86 |
+| 3 | com.fitbit.FitbitMobile | 135 | 0x87 |
+| 4 | com.google.android.gm | 136 | 0x88 |
+| 5 | com.google.android.talk | 137 | 0x89 |
+| 6 | com.google.android.apps.maps | 138 | 0x8a |
+| 7 | com.hipchat | 139 | 0x8b |
+| 8 | com.instagram.android | 140 | 0x8c |
+| 9 | com.kakao.talk | 141 | 0x8d |
+| 10 | jp.naver.line.android | 142 | 0x8e |
+| 11 | com.microsoft.office.outlook | 143 | 0x8f |
+| 12 | com.pinterest | 144 | 0x90 |
+| 13 | com.tencent.mobileqq | 145 | 0x91 |
+| 14 | com.samsung.android.email.provider | 146 | 0x92 |
+| 15 | com.skype.raider | 147 | 0x93 |
+| 16 | com.Slack | 148 | 0x94 |
+| 17 | com.snapchat.android | 149 | 0x95 |
+| 18 | com.twitter.android | 150 | 0x96 |
+| 19 | com.viber.voip | 151 | 0x97 |
+| 20 | com.tencent.mm | 152 | 0x98 |
+| 21 | com.whatsapp | 153 | 0x99 |
+| 22 | com.yahoo.mobile.client.android.mail | 154 | 0x9a |
+| 23 | com.amazon.mShop.android.shopping | 155 | 0x9b |
+| 24 | com.amazon.windowshop | 155 | 0x9b |
+| 25 | com.etrade.mobilepro.activity | 156 | 0x9c |
+| 26 | flipboard.app | 157 | 0x9d |
+| 27 | com.google.android.apps.fireball | 158 | 0x9e |
+| 28 | com.google.android.apps.docs | 160 | 0xa0 |
+| 29 | com.google.android.apps.tachyon | 161 | 0xa1 |
+| 30 | com.google.android.apps.inbox | 162 | 0xa2 |
+| 31 | com.google.android.googlequicksearchbox | 163 | 0xa3 |
+| 32 | com.google.android.apps.walletnfcrel | 164 | 0xa4 |
+| 33 | com.google.android.apps.gmoney | 164 | 0xa4 |
+| 34 | kik.android | 165 | 0xa5 |
+| 35 | com.linkedin.android | 166 | 0xa6 |
+| 36 | me.lyft.android | 167 | 0xa7 |
+| 37 | com.nextdoor | 168 | 0xa8 |
+| 38 | com.nytimes.android | 169 | 0xa9 |
+| 39 | com.pandora.android | 170 | 0xaa |
+| 40 | com.starbucks.mobilecard | 171 | 0xab |
+| 41 | com.strava | 172 | 0xac |
+| 42 | com.surfline.android | 173 | 0xad |
+| 43 | com.tinder | 174 | 0xae |
+| 44 | com.ubercab | 175 | 0xaf |
+| 45 | com.united.mobile.android | 176 | 0xb0 |
+| 46 | com.venmo | 177 | 0xb1 |
+| 47 | com.google.android.youtube | 178 | 0xb2 |
+| 48 | com.android.mms | 185 | 0xb9 |
+| 49 | com.google.android.apps.messaging | 185 | 0xb9 |
+| 50 | com.samsung.android.messaging | 185 | 0xb9 |
+| 51 | com.motorola.messaging | 185 | 0xb9 |
+| 52 | com.verizon.messaging.vzmsgs | 186 | 0xba |
+| 53 | com.samsung.android.calendar | 187 | 0xbb |
+| 54 | org.telegram.messenger | 188 | 0xbc |
+| 55 | com.spotify.music | 189 | 0xbd |
+| 56 | com.android.dialer | 190 | 0xbe |
+| 57 | com.google.android.dialer | 190 | 0xbe |
+| 58 | com.samsung.android.dialer | 190 | 0xbe |
+| 59 | com.discord | 191 | 0xbf |
+| 60 | com.truecaller | 192 | 0xc0 |
+| 61 | org.thoughtcrime.securesms | 193 | 0xc1 |
+| 62 | com.google.android.calendar | 194 | 0xc2 |
+| 63 | com.microsoft.teams | 195 | 0xc3 |
+| 64 | com.oneplus.mms | 196 | 0xc4 |
+| 65 | com.arlo.app | 197 | 0xc5 |
+| 66 | com.textra | 198 | 0xc6 |
+| 67 | com.life360.android.safetymapd | 199 | 0xc7 |
+| 68 | com.whatsapp.w4b | 200 | 0xc8 |
+| 69 | com.android.chrome | 201 | 0xc9 |
+| 70 | com.tencent.qqlivei18n.us | 202 | 0xca |
+| 71 | com.android.contacts | 203 | 0xcb |
+| 72 | com.groupme.android | 204 | 0xcc |
+| 73 | com.my.mail | 205 | 0xcd |
+| 74 | me.bluemail.mail | 206 | 0xce |
+| 75 | com.aol.mobile.aolapp | 207 | 0xcf |
+| 76 | com.hualai | 208 | 0xd0 |
+| 77 | com.sec.android.app.clockpackage | 209 | 0xd1 |
+| 78 | com.google.android.deskclock | 209 | 0xd1 |
+| 79 | com.zhiliaoapp.musically | 211 | 0xd3 |
+| 80 | de.gmx.mobile.android.mail | 212 | 0xd4 |
+| 81 | de.web.mobile.android.mail | 213 | 0xd5 |
+| 82 | com.bamnetworks.mobile.android.gameday.atbat | 214 | 0xd6 |
+| 83 | com.particlenews.newsbreak | 215 | 0xd7 |
+| 84 | it.italiaonline.mail | 216 | 0xd8 |
+| 85 | com.vivint.vivintsky | 217 | 0xd9 |
+| 86 | com.boxer.email | 218 | 0xda |
+| 87 | com.eterno | 219 | 0xdb |
+| 88 | com.google.android.apps.dynamite | 220 | 0xdc |
+| 89 | co.happybits.marcopolo | 221 | 0xdd |
+| 90 | com.sec.android.app.sbrowser | 222 | 0xde |
+| 91 | com.amazon.dee.app | 223 | 0xdf |
+| 92 | com.ringapp | 224 | 0xe0 |
+| 93 | com.apple.android.music | 225 | 0xe1 |
+| 94 | com.google.android.apps.googlevoice | 226 | 0xe2 |
 
-Test A: POST `assistant/m2t` with a `MobileToTracker` carrying a
-`DefaultDisplayCard` (title "PC Connected", subtitle "Golden Gate", body
-"Direct CoAP test") returned **2.04 Changed**. The watch pushed an `/events`
-POST during the exchange.
+Live-verified icons on the wrist: 128 is a calendar (shows day 31), 129 is a generic
+orange letter (email), 130 is a red missed call, 131 is green chat bubbles, 133 is
+Facebook, 135 is the Fitbit logo, and 136 is Gmail.
 
-## Switchboard records (sb/records)
+When the package id is absent from the map, the fallback is keyed by the
+`NotificationType` ordinal: CALENDAR 128, EMAIL 129, CALL and MISSED_CALL 130,
+MESSAGING 131, and ALL_APPS none (no icon override). Unused ids in the span are
+0x9f (159), 0xb3 through 0xb8 (179 to 184), and 0xd2 (210).
 
-`Switchboard.Record` fields: 1 swbid, 2 version, 3 configurations,
-4 expressions. `Configuration` is `{1 swbid, 32 SchedulerConfiguration,
-33 TimeToLiveConfiguration}`. `SchedulerConfiguration` is `{1 trigger, 2 events,
-...}`, with trigger values IMMEDIATE=0, RELATIVE_OFFSET, ABSOLUTE, RECURRING.
-`Event` is `{1 swbid, 2 context}`. `Expression` is `{1 swbid, 34 popup, 35
-notification center, 36 notification common, 38 app launch, 39 trigger, 40
-snooze}`. `PopupExpression` is `{1 show_event (repeated Event), 2 hide_event,
-3 generic template, 4 notification template, 5 incoming call template,
-6 error template, 8 trigger template}`. `PopupTemplateGeneric` is
-`{1 icon, 2 title, 3 title_color, 4 body, 5 importance, 6 actions}`.
+DirectSettings is dead on Sense 2. `GET /settings`, `PUT /settings`, and
+`GET /settings/capabilities` all return 4.04, so the Vibration preference screen in the
+phone app has no working transport to this watch. The missing vibration is therefore
+not a DirectSettings intensity problem.
 
-`NotificationSenderCommandHandler` reads `map["record"]` and
-`CoapNotificationRecordCreator.create([B)` posts it to `sb/records` with
-`.body(bytes)`. No framing header is added: the CoAP body is the raw serialized
-`Switchboard.Record` protobuf.
+Generic wire helpers for the record path:
 
-Test B: POST `sb/records` with a record (swbid 999001, version "0.4.10",
-immediate scheduler event, popup generic template title "PC Test") returned
-**4.00 Bad Request** with body `gg.proto.errordetails` and error code 764.
-Cleanup POST `sb/delete-records` with record id 999001 returned **2.04 Changed**.
-The record schema above is from smali, but this particular expression did not
-pass the watch's validation.
+```python
+import struct
 
-## app/inbox file upload
+def varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7f
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
 
-`FileSenderCommandHandler.send(uuid, buildId, size, name, bytes)`:
-1. GET `app/inbox/status` and look for a matching in-progress entry.
-2. POST `app/inbox` with `AppInboxPayloadinfo.InboxPayloadInfo` chunks
-   (start address + chunk bytes); progress is polled on `app/download/status`.
-3. Metadata travels as a mobile-data map: appUuid, appBuildId, fileId,
-   fileName, fileCRC, fileSize (`OutboxStatusExtKt`).
+def field_varint(num, value):
+    return varint((num << 3) | 0) + varint(value)
 
-The phone does not check the app signature, only the CRC. The watch verifies.
+def field_fixed32(num, value):
+    return varint((num << 3) | 5) + struct.pack("<I", value & 0xffffffff)
+```
 
-## app/outbox file download
+## Icon and template probing method
 
-`CoapFileOutboxResource`: list is GET `app/outbox`; file read is GET
-`app/outbox/<fileId>` with StartOffset option **2048** (`0x800`, unsigned int,
-minimal length, empty for 0); delete is DELETE `app/outbox/<fileId>` with
-`action=` 0/1/2. A read of `app/outbox/4` after the queue drained returned 4.04
-with `gg.proto.errordetails` code 490, which shows the option was accepted but
-the file no longer existed.
+The probe built a normal notification record with a popup template, then swept the
+icon id across the 95-entry span while leaving the template at 0 or 1. Each icon was
+posted with `sb/records`, observed on the wrist, and removed with a fixed32 delete.
+The labels recorded were the calendar with 31, the orange letter, the red missed call,
+the green chat bubbles, Facebook, Fitbit, and Gmail. Template 0 and template 1 both
+render. In one run template 1 was observed not to vibrate and in a later run it did,
+so treat the template as cosmetic and the haptic pattern as the real buzz control.
+
+## App transfer and install
+
+There are two independent paths: the Golden Gate `app/inbox` route and the cloud dev
+bridge qxh.
+
+`app/inbox` (protocol 0x50611) is a blockwise upload using CoAP Block1 (option 27,
+block size exponent 0x06). The body is a "pbuf"/"binr" TLV pair and the metadata
+carries an inverted CRC32. A real upload attempt was rejected by the watch with 5.00
+and "Invalid app id". The phone app checks only the CRC, while the watch enforces app
+id and bundle validation.
+
+The qxh dev bridge is a JSON-RPC app over the cloud relay:
+
+```text
+initialize
+app.install.stream.begin
+io.write   (base64 chunks)
+app.install.stream.finalize
+```
+
+This sideload path is independent of `app/inbox` but needs the cloud relay.
+
+For `app/outbox`: `GET app/outbox` lists FileMetadata, `GET app/outbox/<id>` reads a
+file with the StartOffset option 2048 (0x800), and `DELETE app/outbox/<id>` deletes
+with `action` 0, 1, or 2. A read after the queue drained returned 4.04 with
+errordetails 490, which shows the option was accepted but the file was gone.
+
+`md/e02` carries device commands: `DeviceCommands.Commands{1 repeated Command{1 code
+int32, 2 payload bytes}}`. REMOVE_APP is code 0x0d with a 16-byte app UUID payload.
+The post-connect init code 0x12 is gated to device product id 74 (0x4a), which is the
+Fitbit Edge, not the Sense 2 (product 60). The stock app never sends 0x12 to a Sense 2.
+`GET md/e02` is 4.05 (write only) and there is no phone-side consumer of commands
+received from the watch.
+
+## NFC
+
+`nfc/command` is phone to watch and `nfc/result` is watch to phone, both TLV. The TLV
+format is 4 ASCII tag bytes, then a big-endian uint32 length, then the value. The tags
+are "pbuf" (protobuf) and "binr" (raw APDU).
+
+There are 20 operations from the sbm enum, with tag low32 values unsigned 0xfb000000
+through 0xfb000013:
+
+| field | operation | low32 | pbuf |
+|---|---|---|---|
+| f | GET_TRUST | 0xfb000000 | 08 80 80 80 d8 0f 10 00 18 00 |
+| a | INITIALIZE_SE | 0xfb000001 | 08 81 80 80 d8 0f 10 00 18 00 |
+| b | SET_AUTHENTICATION | 0xfb000002 | 08 82 80 80 d8 0f 10 00 18 00 |
+| c | CHANGE_AUTHENTICATION | 0xfb000003 | 08 83 80 80 d8 0f 10 00 18 00 |
+| d | CHECK_AUTHENTICATION | 0xfb000004 | 08 84 80 80 d8 0f 10 00 18 00 |
+| e | VERIFY_AUTHENTICATION | 0xfb000005 | 08 85 80 80 d8 0f 10 00 18 00 |
+| g | GET_CHALLENGE_NONCE | 0xfb000006 | 08 86 80 80 d8 0f 10 00 18 00 |
+| o | INSTALL_SCRIPT | 0xfb000007 | 08 87 80 80 d8 0f 10 00 18 00 |
+| j | INSERT_CARD | 0xfb000008 | 08 88 80 80 d8 0f 10 00 18 00 |
+| k | UPDATE_CARD_META | 0xfb000009 | 08 89 80 80 d8 0f 10 00 18 00 |
+| l | DELETE_CARD | 0xfb00000a | 08 8a 80 80 d8 0f 10 00 18 00 |
+| p | EXECUTE_PERSO_APDU | 0xfb00000b | 08 8b 80 80 d8 0f 10 00 18 00 |
+| n | SEND_CARD_ART | 0xfb00000c | 08 8c 80 80 d8 0f 10 00 18 00 |
+| q | RUN_LOADER_SERVICE_SCRIPT | 0xfb00000d | 08 8d 80 80 d8 0f 10 00 18 00 |
+| r | FETCH_SE_ID | 0xfb00000e | 08 8e 80 80 d8 0f 10 00 18 00 |
+| m | DELETE_CARD_META | 0xfb00000f | 08 8f 80 80 d8 0f 10 00 18 00 |
+| h | DEVICE_LOCK | 0xfb000010 | 08 90 80 80 d8 0f 10 00 18 00 |
+| i | SET_DEVICE_LOCK | 0xfb000011 | 08 91 80 80 d8 0f 10 00 18 00 |
+| s | SEND_SE_SELECT | 0xfb000012 | 08 92 80 80 d8 0f 10 00 18 00 |
+| t | RAW_COMMAND_LIST | 0xfb000013 | 08 93 80 80 d8 0f 10 00 18 00 |
+
+The tag field is a 5-byte unsigned varint of the low 32 bits, not a 10-byte
+sign-extended varint. `dataId` and `abortPrevious` are presence-tracked optional int32
+fields and are always serialized, so `10 00 18 00` appears even when both are zero.
+
+The `nfc/result` reply carries `pbuf = NfcResult.Result{1 int32 tag}` and `binr = raw
+data`; the translator yields `{tag:int, data:byte[]}`. The phone reader forwards only
+`data` and ignores `tag`, and no reply-tag constant table exists.
+
+Live: `GET nfc/result` returns 2.05 and `GET nfc/command` returns 4.05 (POST only).
+No live secure-element exchange was captured.
+
+## md/1802 AIS small-data
+
+Schema: `TrackerToMobileSmallData{1 app_uuid bytes, 2 app_build_id int64, 3 data
+bytes}`. The `DefaultUnsolicitedDataResourceHandler` that would consume it is gated by
+capability bit 0x100000. A live `GET md/1802` is 4.04. A blind POST would translate
+and then likely drop without a stream context, so it is watch-to-phone only in practice.
+
+## Lightshade
+
+`libquickjs_jni.so` is Google Lightshade QuickJS, with JNI isolate families
+`IsolateImpl` and `QuickJsSandboxIsolate`. Bundles are bytecode, loaded through
+`LightshadeViewModel` into `IsolateImpl.nativeLoadBytecode`, with a payload limit of
+1,048,576 bytes. No bundle assets ship in the APK.
+
+`fetch_override.ts` replaces `window.fetch` and routes through
+`CompanionJsBridge.checkAndIntercept(url, method, body, headersJson)`, which uses an
+OAuth host client.
+
+The `bvyc` ChannelEnvelope is: field 1 channel string, 2 arg string, 3 int64 varint
+(tag 0x18), 4 enum varint (tag 0x20, wire value equals raw minus 2), 5 nested, 7
+string. Only two literal channels exist: "lightshade.ui" and
+"health.data.time_series".
+
+`_Native` (`RuntimeJsInterface`) exposes `asyncRpc`/`syncRpc` with about 70
+string-dispatched methods (Calendar.*, DeviceNotificationManager.*,
+MobileNotifications.*, FileTransferQueue.*, FileTransferInbox.*, TopicManager.*,
+WeatherProvider.getWeatherData, User.logWater, User.logWeight, sendAppMessage,
+getAccessTokens, and more). It is disjoint from the `bvyc` channel names. A running
+bundle can use both surfaces, but no name mapping exists between them.
+
+## Voice and audio
+
+`voice/t2m` and `assistant/t2m` are watch to phone (phone-hosted handlers).
+`voice/m2t` and `assistant/m2t` are phone to watch and accept an empty POST with 2.04.
+
+The `rrk` `voice/t2m` schema is: 1 int32 bitfield, 2 enum VoiceContext (UNKNOWN,
+TRANSCRIPTION, ASSISTANT), 3 repeated enum rtj stream state, 4 repeated bytes audio
+frames, 5 enum, 6 int32. The rtj order is UNKNOWN, START_SESSION, START_STREAM, DATA,
+CANCEL_STREAM, END_STREAM, END_SESSION.
+
+The audio/file schema `AudioTransferMobileToTracker` is: request filename=1 string,
+blockNumber=100 int, timestampRange=101 {starting=1, ending=2}; response frames=1
+repeated bytes, timestampRange=2, lastBlock=3 bool, error=10 enum.
+
+For Sense 2, the `audio_features` row is: hasMicrophone 1, hasSpeaker 1,
+supportsTranscription 1, supportedAssistants ALEXA, supportsHandsFreeProfile 1,
+supportedOpusEncodingMode SILK_ONLY, and the HFP advertisement name "Sense 2 Calls".
+The MP3 to PCM to Opus transcoder is 16 kbps, complexity 10, VBR, 20 ms frames, but the
+voice/audio CoAP routes forward opaque frames; codec identity is a watch firmware
+decision.
+
+Live voice tap: the PC subscribed to the vendor GATT streams and answered watch
+requests with 2.04 during a 30 s voice-button window. No `voice/t2m` arrived, no rrk
+frames appeared, and zero vendor GATT packets fired. The watch did still push
+`assistant/t2m` with field 105 a nested `{1:0, 2:0, 3:0}`.
+
+## Unknown vendor GATT services
+
+- `9f819e56-2684-4793-89a8-c7102b4f5314`: one write-without-response characteristic,
+  no read, schema unknown, do not blind write.
+- `5444070e-51f1-4ec4-bc17-c27eb7b60400`: characteristic `...0401`, notify only.
+- `4eee1c00-4133-479b-8663-02c84bdc14be`: `01` notify+indicate, `02` write,
+  `03` read (ATT error 0x85), `04` indicate, `05` notify, `06` notify+read+write,
+  `07` indicate+read+write.
+
+All CCCDs are 0000 by default, so subscriptions are opt-in. After `start_notify`, the
+notify-capable characteristics commit 0100 and the indicate-only ones commit 0200:
+
+| Characteristic | CCCD after subscribe |
+|---|---|
+| 5444070e/0401 | 0100 |
+| 4eee1c01 | 0100 |
+| 4eee1c04 | 0200 |
+| 4eee1c05 | 0100 |
+| 4eee1c06 | 0100 |
+| 4eee1c07 | 0200 |
+
+Zero GATT events were observed during authorized notifications and during an idle
+voice button. These services are event-driven and unrelated to the CoAP notification
+path.
+
+## Method notes
+
+The route sweep used a paced multi-in-flight GET strategy with continuous DTLS
+draining and 2.04 ACKs for watch CON requests. Observe subscriptions are not
+supported: an RFC 7641 Observe with a zero-length value returned 2.05 with no Observe
+option on every resource tried, so polling is the way to read live data. All writes in
+this work were the reversible `sb/records` notification path plus its fixed32 delete.
+No PUT `tiles/config` write script is shipped; the empty-body 2.01 under the BOOTSTRAP
+key is recorded as an observation only.
+
+To reproduce the reference repository:
+
+```sh
+git clone https://github.com/Dxrmy/fitbit-sense2-re
+```

@@ -16,11 +16,14 @@ CONTENT tag "binr"  value = raw file chunk
 `InboxPayloadInfo`: 1 appUuid, 2 appBuildId, 3 fileVersion, 4 fileName,
 5 totalSizeBytes, 6 totalCrc, 7 startAddress.
 
-A single-chunk POST with a random non-system app UUID and a 16-byte payload got
-**4.02 Bad Option** from the watch, with `app/inbox/status` still empty,
-`app/download/status` 4.04, and `md/4500` empty. The route accepted the shape but
-the payload was not a valid signed app bundle. `@fitbit/app-package` can pack a
-real minimal bundle for a future run.
+A single-chunk POST with a pseudo app id returned **4.02 Bad Option** from the
+watch, with `app/inbox/status` still empty, `app/download/status` 4.04, and
+`md/4500` empty. A later attempt with the full blockwise TLV upload (Block1
+option 27, block size exp `0x06`, `pbuf`/`binr` entries plus an inverted CRC32)
+was rejected with **5.00** and `Invalid app id`, again with an empty inbox. The
+route accepts the framing but the watch requires a genuinely signed app bundle;
+packing one with `@fitbit/app-package` (or the dev bridge `app.install.stream.*`
+path in `qxh`) is the remaining step.
 
 ## assistant/m2t writes
 
@@ -41,10 +44,18 @@ real minimal bundle for a future run.
 `PopupTemplateGeneric{1 icon, 2 title, 3 titleColor, 4 body, 5 importance, 6 actions}`.
 The CoAP body is the raw Record protobuf.
 
-A popup record with both popup and notificationCenter expressions still returned
-**4.00** with `gg.proto.errordetails` code 764. Deleting its id returned 2.04.
-The record parses but fails watch-side validation; the required field combination
-is still unknown.
+The earlier `4.00` failures with `gg.proto.errordetails` code 764 came from
+encoding switchboard ids as varint. Every swbid-typed field is **FIXED32 (wire
+type 5)**; a varint delete instead returns `4.15` with errordetails `0x8006`.
+With fixed32 ids the record is accepted: `POST sb/records` returns **2.04
+Changed** and `POST sb/delete-records` returns 2.04. A record that carries a
+`PopupExpression` plus a `hapticPattern` renders and vibrates on the watch. A
+notification-common-only record (haptic pattern set, but no PopupExpression or
+notificationCenter expression) is accepted 2.04 yet stays silent and invisible,
+so the popup expression is what drives both the visual and the buzz. Accepted
+`hapticPattern` values: 0 silent, 1/2/4/6/7/8 buzz, 12 accepted but silent;
+9/10/11 are rejected `5.00` with errordetails 766. Working sender:
+`notify_send.py`; full tables in `LIVE_MAPPING.md`.
 
 ## Voice routes
 

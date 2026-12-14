@@ -1,3 +1,13 @@
+"""Read-only route probe for the Sense 2 over Golden Gate BLE.
+
+Sends GET only. No POST, PUT or DELETE. Any watch-initiated request seen on the
+link is acknowledged with an empty ACK and printed.
+
+Some routes are expected to return 4.04 (Not Found) or 4.05 (Method Not Allowed)
+on this firmware. That is normal and simply maps what the firmware does not
+host. Known gaps: DirectSettings, aspen, wifi md/3401 to md/3705, md/4700,
+md/1802 GET, nfc/command GET, voice/settings.
+"""
 import asyncio, os, struct, sys, time, uuid
 from bleak import BleakClient, BleakScanner
 
@@ -118,15 +128,22 @@ async def run_probe():
         if not dtls.handshaked:
             print("DTLS failed"); rx_task.cancel(); return
 
-        # Read-only GET probes across all known Sense 2 routes
+        # Read-only GET probes. GET only, no write routes.
         routes = [
-            "liveactivity", "time", "sync/config", "sync/status",
-            "app/inbox/status", "app/outbox", "app/download/status",
-            "bt/classic/state", "bond/control", "device/info",
-            "sb/records", "md/3d02", "md/1802", "tiles/config",
-            "app/inbox", "events", "eventsSecure", "settings"
+            "device/info", "md/606", "liveactivity", "time", "sync/config",
+            "sync/status", "sync/dump", "app/inbox/status", "app/outbox",
+            "app/download/status", "bt/classic/state", "bond/control",
+            "location/hint", "md/3e00", "md/4500", "md/4700", "md/1802",
+            "md/3d02", "md/e02", "md/50602", "md/3401", "md/3402",
+            "md/3501", "md/3601", "md/3701", "md/3702", "md/3703",
+            "md/3704", "md/3705", "nfc/result", "nfc/command",
+            "assistant/m2t", "voice/m2t", "voice/settings", "aspen/info",
+            "aspen/summary", "aspen/saved_devices",
+            "aspen/settings/auto_connect", "settings",
+            "settings/capabilities", "events", "eventsSecure"
         ]
         for path in routes:
+            # device/info payload contains device identity; treat as sensitive
             req, tok, mid = coap_get_blk(path)
             dtls.write(req)
             out = dtls.drain()
@@ -167,4 +184,5 @@ async def run_probe():
             print(f"{path:22s} -> {resp_info}", flush=True)
         rx_task.cancel()
 
-asyncio.run(run_probe())
+if __name__ == "__main__":
+    asyncio.run(run_probe())

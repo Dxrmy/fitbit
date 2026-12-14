@@ -1,7 +1,8 @@
 # Sense 2 (`rhea`) - Golden Gate / USB / BLE toolkit
 
 Everything for the Sense 2 in one place. **Start with [`GUIDE.md`](GUIDE.md)** - it
-explains what is and isn't possible and walks through reproduction end to end.
+explains what is and isn't possible and walks through reproduction end to end. The
+target is the Sense 2, product/model 60, firmware **60.20001.220.31**.
 
 ## TL;DR
 
@@ -10,7 +11,17 @@ explains what is and isn't possible and walks through reproduction end to end.
   `device/info` and `sync/dump`; with the watch's rotating `MD-` key you get
   phone-equivalent read access (`liveactivity`, `time`, `sync/config`,
   `sync/status`, `app/inbox/status`, `app/outbox`, `bt/classic/state`,
-  `bond/control`, and more).
+  `bond/control`, and more). Reads are only part of it: `POST sb/records`
+  (`2.04 Changed`) sends custom notifications that render and vibrate, provided every
+  swbid is fixed32 and the record carries a `PopupExpression`. `hapticPattern` 0 is
+  silent, 1/2/4/6/7/8 buzz, and 9/10/11 are rejected. App install over `app/inbox` is
+  blocked: the watch answers the upload with `5.00` and `Invalid app id`.
+- **The live route list is verified.** Under `MD-`, `nfc/result` returns 2.05 and
+  `nfc/command` returns 4.05 (POST only); `md/3e00` returns 2.05, `md/50602` is POST
+  only (4.05 on GET), and `assistant/m2t` / `voice/m2t` accept POST with 2.04.
+  Confirmed 4.04 negatives: DirectSettings `/settings` and `/settings/capabilities`,
+  `aspen/*`, the WiFi family `md/3401` through `md/3705`, `md/4700`, and GET
+  `md/1802`. The full table is in [`LIVE_MAPPING.md`](LIVE_MAPPING.md).
 - **USB is closed unless Developer Bridge is on.** In normal mode the watch is a
   stock `CDC-ACM` that consumes bulk-OUT but never replies (no PULSE/FDB service).
   With **Settings -> Developer Bridge -> USB debugging** it becomes `CDC-FDB` and
@@ -32,8 +43,15 @@ explains what is and isn't possible and walks through reproduction end to end.
   environment (`SENSE2_MD_ID`/`SENSE2_MD_KEY`, optional `SENSE2_MD2_*`,
   `SENSE2_ALLOW_BOOTSTRAP`); nothing is hardcoded except the public BOOTSTRAP key.
 - `gg_live.py` - Gattlink -> IPv4/UDP -> DTLS -> CoAP driver and route prober.
-- `md_probe.py` - read-only authenticated probe (decodes `liveactivity`, `time`,
+- `md_probe.py` - read-only authenticated probe covering the full read-only route list,
+  including `nfc/result`, `md/3e00`, `md/4500`, `md/4700`, `md/1802`, `aspen/*` probes,
+  and the WiFi `md/3401` to `md/3705` family (decodes `liveactivity`, `time`,
   `sync/config`, ... and ACKs unsolicited watch requests).
+- `notify_send.py` - sends a custom vibrating notification with icon and haptic, then
+  cleans up with fixed32 `sb/delete-records`; keys come only from environment variables.
+  The notification icon ids come from the `oww.smali` app-icon map (128 through 226), and
+  `notify_send.py` ships named presets such as `fitbit`, `gmail`, `discord`, `whatsapp`,
+  `mail`, `call`, `calendar`.
 - `ble_dump.py` / `ble_read.py` - GATT enumeration and unauthenticated reads.
 - `parse_btsnoop.py` / `dump_goldengate.py` - decode `btsnooz_hci.log` and dump
   Golden Gate frames.

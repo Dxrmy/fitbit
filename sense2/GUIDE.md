@@ -1,7 +1,8 @@
 # Hacking the Fitbit Sense 2: from a locked retail watch to full Golden Gate CoAP control
 
-This is the story of how we got a retail Sense 2 to talk to a laptop as if the laptop
-were the phone app - no root, no custom firmware, and without unpairing the watch.
+This is the story of how we got a retail Fitbit Sense 2 (model id 60, firmware
+`60.20001.220.31`, codename rhea) to talk to a laptop as if the laptop were the phone
+app - no root, no custom firmware, and without unpairing the watch.
 It is written so that anyone with a Sense 2, a PC with Bluetooth, and some patience
 can reproduce it. Everything here was done on hardware we own, for interoperability
 and research.
@@ -37,10 +38,11 @@ results, see [`LIVE_MAPPING.md`](LIVE_MAPPING.md).
   that, and this guide will not pretend otherwise.
 - We did not recover the watch's private secrets from the silicon; we recovered the
   *shared* key that the phone and watch both hold, from the phone side.
-- **Custom `.fba` / app install over `app/inbox` is the next thing to test.** The
-  transport and the file-transfer protobufs are understood and the session now
-  authenticates, but whether the watch firmware accepts a bundle we upload is not
-  yet confirmed. Treat it as "promising, unconfirmed".
+- **Custom `.fba` / app install over `app/inbox` is blocked by the watch.** The
+  transport and the file-transfer protobufs are understood, and the upload was
+  attempted over an authenticated session. The watch answered `5.00` with "Invalid
+  app id", so bundle validation is enforced watch-side: the phone app only checks the
+  CRC, while the watch refuses any app id it does not already know.
 
 ### Why we had to do any of this
 
@@ -58,7 +60,7 @@ PULSE/FDB debug service simply is not running. So the official door (USB debug o
 
 The Sense 2's BLE stack is, roughly:
 
-```
+```text
 BLE GATT  ->  Gattlink (reliable framing)  ->  IPv4/UDP  ->  DTLS 1.2 (PSK)  ->  CoAP
 ```
 
@@ -112,7 +114,7 @@ The phone app's `networkSecurityConfig` has **no certificate pinning** - just a
 big list of local subnets allowed cleartext and system trust anchors. And the Bowie
 API endpoint:
 
-```
+```text
 GET https://android-api.fitbit.com/1/user/-/devices/device/{encodedId}/keys.json
 ```
 
@@ -136,7 +138,8 @@ one rotation (~30 days).
 
 ### Prerequisites
 
-- Sense 2 on firmware `60.20001.220.31` (older/newer builds may differ).
+- Sense 2 (model id 60, codename rhea) on firmware `60.20001.220.31` (older/newer
+  builds may differ).
 - A PC with Bluetooth and Python 3.11+ (with OpenSSL 3, so `libssl-3` is present),
   plus `bleak` and `frida`/`frida-tools`.
 - For Path B: a rooted `google_apis` Android emulator (we used `android-36;
@@ -246,30 +249,51 @@ Keep in mind the ~30-day rotation: when the primary expires, swap in the seconda
 
 | Route | BOOTSTRAP | MD- | Meaning |
 |---|---|---|---|
-| `device/info` | 2.05 | 2.05 | identity, firmware, battery, subsystem versions |
-| `sync/dump` | 2.05 | n/p | 1024-byte blockwise encrypted sync megadump |
-| `sync/config` | 4.01 | **2.05** | background sync enabled/interval |
-| `sync/status` | 4.01 | **2.05** | sync status |
-| `sync/request` | 4.04 | n/p | sync trigger (watch side) |
-| `sync/response` | 4.05 (POST 4.12 / PUT 4.08) | n/p | cloud-encrypted payload upload |
-| `liveactivity` | 4.01 | **2.05** | steps, distance, calories, HR, zone minutes |
-| `time` | 4.01 | **2.05** | clock / timezone |
-| `app/inbox/status` | 4.01 | **2.05** | inbox file map |
-| `app/outbox` | 4.01 | **2.05** | outbox file map |
-| `bt/classic/state` | 4.01 | **2.05** | classic-BT state |
-| `bond/control` | 4.01 | **2.05** | bond state |
-| `app/inbox` | 4.05 (POST 4.01) | 4.05 | file upload (POST) |
-| `app/download/status` | 4.04 | 4.04 | install-progress poll |
-| `sb/records` | 4.05 (POST 4.01) | 4.05 | switchboard records (POST) |
-| `md/3d02` | 4.05 (POST 4.01) | 4.05 | vendor mobile-data mux |
-| `md/1802` | 4.04 | 4.04 | interactive messages |
-| `tiles/config` | 4.05 (**PUT 2.01**) | 4.05 | tile layout |
-| `events` | 4.04 | 4.04 | watch -> host events (POST) |
-| `eventsSecure` | 4.04 | 4.04 | watch -> host secure events |
-| `settings` | 4.04 | 4.04 | not exposed on this firmware |
-| `device/state`, `settings/capabilities`, `sb/reply`, `wifi/op/status`, `aspen/info`, `alarms`, `developer` | 4.04 | n/p | not registered on this firmware |
-| `bt/classic/configure` | 4.05 (POST 4.01) | n/p | configure classic |
-| `sb/delete-records` | 4.05 (POST 4.01) | n/p | destructive; not probed under MD |
+| device/info | 2.05 | 2.05 | identity, firmware, battery, subsystem versions |
+| md/606 | n/p | 2.05 | 114-byte device info (same shape as device/info) |
+| liveactivity | 4.01 | 2.05 | steps, distance, calories, HR, zone minutes |
+| time | 4.01 | 2.05 | clock and timezone |
+| sync/config | 4.01 | 2.05 | background sync enabled and interval |
+| sync/status | 4.01 | 2.05 | sync status |
+| sync/dump | 2.05 | 2.05 | 1024-byte blockwise encrypted megadump |
+| sync/request | 4.04 | 4.04 | sync trigger (watch to phone) |
+| sync/response | 4.05 | 4.05 | cloud-encrypted payload upload (PUT/POST only) |
+| app/inbox | 4.05 | 4.05 | file upload (POST only) |
+| app/inbox/status | 4.01 | 2.05 | inbox file map |
+| app/outbox | 4.01 | 2.05 | outbox file map |
+| app/outbox/ | 4.01 | 2.05 | outbox file map |
+| app/outbox/<id> | n/p | GET or DELETE | file read (StartOffset) or delete (action) |
+| app/download/status | 4.04 | 4.04 | install progress poll |
+| bond/control | 4.01 | 2.05 | bond state |
+| bt/classic/state | 4.01 | 2.05 | classic-BT state |
+| bt/classic/configure | 4.05 | 4.05 | configure classic (POST only) |
+| location/hint | n/p | 2.05 | 25-byte location blob, redacted |
+| pair/display | n/p | 4.05 | pairing display (PUT only) |
+| sb/records | 4.05 | 4.05 | switchboard records (POST returns 2.04) |
+| sb/delete-records | 4.05 | 4.05 | switchboard delete (POST returns 2.04) |
+| md/3d02 | 4.05 | 4.05 | vendor mobile-data mux (POST only, watch pushes) |
+| md/1802 | 4.04 | 4.04 | AIS small-data (watch to phone) |
+| md/3e00 | 4.04 | 2.05 | {1:0}, watch-hosted, phone never calls it |
+| md/4500 | n/p | 2.05 | sideloaded app inventory |
+| md/4700 | n/p | 4.04 | AudioDevices, orphaned on the phone |
+| md/50602 | n/p | 4.05 | InteractiveLargeData (POST only) |
+| md/e02 | 4.05 | 4.05 | DeviceCommands (POST only) |
+| md/3401, md/3402, md/3501, md/3601 | n/p | 4.04 | WiFi translators, not hosted here |
+| md/3701 to md/3705 | n/p | 4.04 | WiFi command translators, not hosted here |
+| nfc/result | n/p | 2.05 | NFC result TLV {tag, data} |
+| nfc/command | n/p | 4.05 | NFC command TLV (POST only) |
+| assistant/m2t, voice/m2t | n/p | 4.05 GET, POST 2.04 | assistant and voice, phone to watch |
+| assistant/t2m, voice/t2m | n/p | 4.04 from PC | watch to phone, phone-hosted |
+| events, eventsSecure | 4.04 | 4.04 | watch to phone events |
+| voice/settings | n/p | 4.05 | voice settings push (POST only) |
+| aspen/info, aspen/summary, aspen/saved_devices, aspen/settings/auto_connect | n/p | 4.04 | not hosted on the Sense 2 |
+| settings, settings/capabilities | 4.04 | 4.04 | DirectSettings not hosted on the Sense 2 |
+| tiles/config | 4.05, PUT 2.01 | 4.05 | tile layout (PUT only) |
+
+The verified `4.04` negatives matter. DirectSettings (`/settings` and
+`/settings/capabilities`) is absent, aspen is absent, the WiFi `md/3401` to `md/3705`
+family is absent, `md/4700` and `md/1802` GET are absent. `MD-` turns the `4.01` pile
+into `2.05` but cannot conjure resources the firmware does not host.
 
 The pattern is the whole point: `MD-` turns a pile of `4.01`s into `2.05`s. The `MD-`
 key is exactly what `CoapGroupRequestFilter` checks.
@@ -303,6 +327,14 @@ key is exactly what `CoapGroupRequestFilter` checks.
   `fileSize`, `fileCrc`. The CRC is integrity only; the phone app has no visible
   cryptographic bundle-signature check (the watch firmware does the real validation).
 
+### Notifications that actually vibrate
+
+Custom notifications work: `POST sb/records` returns `2.04` and `POST sb/delete-records` returns `2.04`. The key discovery is that every `swbid`-typed field in the Switchboard tree is `fixed32` (wire type 5), not a varint. The old failures were a wire-type bug: varint ids returned `4.00` with `gg.proto.errordetails` 764, and a varint delete returned `4.15` with errordetails `0x8006`. Written as fixed32, both the create and the delete succeed.
+
+A `PopupExpression` is required for both the popup and the haptic. A record that carries only a notification-common expression is accepted but stays silent and invisible. `hapticPattern` 0 is silent; 1, 2, 4, 6, 7, and 8 buzz; 9, 10, and 11 are rejected by the watch with `5.00` and errordetails 766; 12 is accepted but silent. DirectSettings haptics is dead on the Sense 2, so this record path is the only working vibration control.
+
+There is one static app-icon map in `oww.smali`, keyed by Android package id, with ids 128 through 226. Live-verified icons include 128 calendar, 129 email, 130 missed call, 131 messaging, 133 Facebook, 135 Fitbit, and 136 Gmail. For the full record layout, the `hideEvent`/`dismissEvent` `swbid` `0x32` details, and the complete 95-row icon table, see [`LIVE_MAPPING.md`](LIVE_MAPPING.md).
+
 ### The power of it
 
 With a phone-equivalent CoAP session you can:
@@ -312,8 +344,11 @@ With a phone-equivalent CoAP session you can:
 - Make **raw encrypted sync-dump backups** (`sync/dump`), block by block.
 - **Sync the clock and timezone** (`time`).
 - Read and reason about **tile layouts** (`tiles/config`).
-- Experiment with **notifications and the switchboard** (`sb/records`).
-- Explore **companion file transfer / app install** (`app/inbox` + `app/download/status`).
+- Send **vibrating custom notifications** with icons and a chosen haptic pattern
+  (`sb/records`).
+- Read **NFC results** (`nfc/result`), including the `{tag, data}` TLV.
+- Move companion files through **`app/inbox` / `app/download/status`**; app install
+  itself is blocked by the watch (`5.00` "Invalid app id").
 - Observe **Assistant / vendor RPC** traffic (`/assistant/t2m`, `/md/3d02`).
 
 It is a genuinely powerful foothold. It is just not a firmware jailbreak.

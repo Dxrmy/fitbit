@@ -11,7 +11,7 @@ route sweep, protocol tables, and targeted write tests.
 ## 1. Device Identification
 
 | Field | Value | Source |
-| :--- | :--- | :--- |
+|---|---|---|
 | **Device Name** | `Sense 2` | USB Bus Reported Desc / BLE GAP (`2a00`) |
 | **Manufacturer** | `Fitbit` | BLE DIS (`2a29`) |
 | **Model Number** | `60` | BLE DIS (`2a24`) |
@@ -86,7 +86,7 @@ Bidirectional probe while writing a 64-byte `DE AD BE EF …` payload to `COM5`:
 **Target:** `<WATCH_BLE_MAC>` (`Sense 2`)
 
 | Service UUID | Service Name / Role | Characteristic UUID | Properties |
-| :--- | :--- | :--- | :--- |
+|---|---|---|---|
 | `00001800-0000-1000-8000-00805f9b34fb` | Generic Access Profile | `00002a00-...` | `read` |
 | | | `00002a01-...` | `read` |
 | | | `00002a04-...` | `read` |
@@ -135,7 +135,7 @@ Android's `btsnooz` rollover file is a standard **btsnoop** log (magic `btsnoop\
 ## 5. Unauthenticated BLE Read Dump
 
 | Characteristic UUID | Raw HEX | Decoded / Status | Notes |
-| :--- | :--- | :--- | :--- |
+|---|---|---|---|
 | `00002a00-...` | `53656e73652032` | `'Sense 2'` | Device Name |
 | `00002a01-...` | `0000` | `\x00\x00` | Appearance |
 | `00002a04-...` | `ffffffff0000c800` | - | Preferred Connection Parameters |
@@ -181,7 +181,7 @@ A DTLS 1.2 PSK **server** was implemented on the PC (Python `ctypes` over OpenSS
 GET unless noted:
 
 | path | code | path | code |
-| :--- | :--- | :--- | :--- |
+|---|---|---|---|
 | `.well-known/core` | `4.04` | `sb/records` | `4.05` (POST `4.01`) |
 | `device/info` | **`2.05`** | `sb/delete-records` | `4.05` (POST `4.01`) |
 | `device/state` | `4.04` | `md/3d02` | `4.05` (POST `4.01`) |

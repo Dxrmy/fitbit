@@ -1,6 +1,9 @@
 import subprocess, time, os, signal, struct, tempfile
 from collections import Counter, defaultdict
-EXE=r"C:\Program Files\USBPcap\USBPcapCMD.exe"
+EXE=os.environ.get("USBPcap_EXE") or "USBPcapCMD.exe"
+PORT=os.environ.get("WATCH_SERIAL_PORT")
+if not PORT:
+    raise SystemExit("set WATCH_SERIAL_PORT to the watch serial port")
 OD=os.environ.get("USB_CAPTURE_DIR", os.path.join(tempfile.gettempdir(), "opencode"))
 OUT=os.path.join(OD,"final.pcap")
 CREATE_NEW_PROCESS_GROUP=0x00000200
@@ -21,7 +24,7 @@ def stop(p):
 p=start(); time.sleep(1.0)
 import serial
 try:
-    s=serial.Serial('COM5',115200,timeout=1,write_timeout=1)
+    s=serial.Serial(PORT,115200,timeout=1,write_timeout=1)
     s.dtr=True; s.rts=True; time.sleep(0.1)
     for _ in range(3):
         try: n=s.write(SIG); print("write",n)

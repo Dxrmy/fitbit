@@ -9,6 +9,9 @@ stored here. Usage:
 
     python notify_send.py --title "Hi" --body "Hello from PC"
     python notify_send.py --title Hi --body Yo --haptic 2 --icon mail --keep-sec 8
+
+Haptic pattern (field 10): 0 silent; 1/2/4/6/7/8 buzz; 3/5 no buzz;
+9/10/11 rejected by the watch (5.00, errordetails 766); 12 silent.
 """
 import argparse, asyncio, os, struct, sys, time, uuid
 
@@ -252,6 +255,19 @@ def resolve_icon(val):
     raise SystemExit(2)
 
 
+HAPTIC_HELP = ("0 silent; 1/2/4/6/7/8 buzz; 3/5 no buzz; "
+               "9/10/11 rejected (5.00 errordetails 766); 12 silent")
+
+
+def resolve_haptic(val):
+    n = int(str(val), 0)
+    if n < 0 or n > 12 or n in (9, 10, 11):
+        print("Invalid haptic:", n)
+        print(HAPTIC_HELP)
+        raise SystemExit(2)
+    return n
+
+
 async def main(args):
     ent = await connect()
     if not ent:
@@ -291,7 +307,7 @@ if __name__ == "__main__":
     ap.add_argument("--subtitle", default="")
     ap.add_argument("--icon", default="0", help="icon id or preset name")
     ap.add_argument("--color", type=lambda x: int(x, 0), default=0xFF00B0B9)
-    ap.add_argument("--haptic", type=lambda x: int(x, 0), default=2)
+    ap.add_argument("--haptic", type=resolve_haptic, default=2, help=HAPTIC_HELP)
     ap.add_argument("--template", type=lambda x: int(x, 0), default=0)
     ap.add_argument("--importance", type=lambda x: int(x, 0), default=0)
     ap.add_argument("--ttl", type=int, default=0, help="seconds; 0 = permanent")

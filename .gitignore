@@ -13,6 +13,10 @@ fdb-*.log
 # Credentials / tokens
 .fitbit-sdk-tokens.json
 .env
+keys.json
+*keys*.json
+*.pem
+*.key
 
 # Captures / extracted artifacts
 *.pcap

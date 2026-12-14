@@ -90,9 +90,38 @@ def coap_get_blk(path, block2_num=None):
         msg += sb
     if block2_num is not None:
         d = 23 - optnum
-        val = bytes([(block2_num << 4) | 6])  # szx=6 (1024B)
+        raw = (block2_num << 4) | 6  # szx=6 (1024B)
+        val = raw.to_bytes(max(1, (raw.bit_length() + 7) // 8), "big")
         msg.append((d << 4) | len(val)); msg += val
     return bytes(msg), tok, mid
+
+async def get_once(dtls, gg, path, block2_num=None, timeout=3.5):
+    req, tok, mid = coap_get_blk(path, block2_num)
+    dtls.write(req)
+    out = dtls.drain()
+    if out: await gg.send_ip(gg_live.ip_udp(out))
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        await asyncio.sleep(0.03)
+        while True:
+            pkt = dtls.read()
+            if not pkt: break
+            parsed = parse_coap(pkt)
+            if not parsed: continue
+            ver, mtype, code, rmid, rtok, opts, payload = parsed
+            if code == 0:
+                continue  # empty ACK, wait for separate response
+            if 1 <= code <= 31:
+                upath = "/".join(v.decode("utf-8", "replace") for onum, v in opts if onum == 11)
+                print(f"  [unsolicited watch req] code=0.{code:02d} /{upath} payload={payload.hex()}", flush=True)
+                if mtype == 0:  # CON -> send empty ACK
+                    dtls.write(bytes([0x60, 0x00]) + struct.pack(">H", rmid))
+                    ack_out = dtls.drain()
+                    if ack_out: await gg.send_ip(gg_live.ip_udp(ack_out))
+                continue
+            if rtok == tok:
+                return code, opts, payload
+    return None
 
 async def run_probe():
     dev = await BleakScanner.find_device_by_name("Sense 2", timeout=12)
@@ -131,57 +160,53 @@ async def run_probe():
         # Read-only GET probes. GET only, no write routes.
         routes = [
             "device/info", "md/606", "liveactivity", "time", "sync/config",
-            "sync/status", "sync/dump", "app/inbox/status", "app/outbox",
-            "app/download/status", "bt/classic/state", "bond/control",
-            "location/hint", "md/3e00", "md/4500", "md/4700", "md/1802",
-            "md/3d02", "md/e02", "md/50602", "md/3401", "md/3402",
-            "md/3501", "md/3601", "md/3701", "md/3702", "md/3703",
-            "md/3704", "md/3705", "nfc/result", "nfc/command",
-            "assistant/m2t", "voice/m2t", "voice/settings", "aspen/info",
+            "sync/status", "sync/dump", "app/inbox", "app/inbox/status",
+            "app/outbox", "app/download/status", "bt/classic/state",
+            "bond/control", "location/hint", "md/3e00", "md/4500",
+            "md/4700", "md/1802", "md/3d02", "md/e02", "md/50602",
+            "md/50611", "md/3401", "md/3402", "md/3501", "md/3601",
+            "md/3701", "md/3702", "md/3703", "md/3704", "md/3705",
+            "nfc/result", "nfc/command", "assistant/m2t", "assistant/t2m",
+            "voice/m2t", "voice/t2m", "voice/settings", "sb/records",
+            "sb/delete-records", "tiles/config", "aspen/info",
             "aspen/summary", "aspen/saved_devices",
             "aspen/settings/auto_connect", "settings",
             "settings/capabilities", "events", "eventsSecure"
         ]
         for path in routes:
             # device/info payload contains device identity; treat as sensitive
-            req, tok, mid = coap_get_blk(path)
-            dtls.write(req)
-            out = dtls.drain()
-            if out: await gg.send_ip(gg_live.ip_udp(out))
-            t0 = time.time()
             resp_info = "timeout"
-            while time.time() - t0 < 3.5:
-                await asyncio.sleep(0.03)
-                while True:
-                    pkt = dtls.read()
-                    if not pkt: break
-                    parsed = parse_coap(pkt)
-                    if not parsed: continue
-                    ver, mtype, code, rmid, rtok, opts, payload = parsed
-                    if code == 0:
-                        continue  # empty ACK, wait for separate response
-                    if 1 <= code <= 31:
-                        upath = "/".join(v.decode("utf-8", "replace") for onum, v in opts if onum == 11)
-                        print(f"  [unsolicited watch req] code=0.{code:02d} /{upath} payload={payload.hex()}", flush=True)
-                        if mtype == 0:  # CON -> send empty ACK
-                            dtls.write(bytes([0x60, 0x00]) + struct.pack(">H", rmid))
-                            ack_out = dtls.drain()
-                            if ack_out: await gg.send_ip(gg_live.ip_udp(ack_out))
-                        continue
-                    if rtok == tok:
-                        cstr = f"{code>>5}.{code&0x1f:02d}"
-                        resp_info = f"{cstr} ({len(payload)}B) hex={payload.hex()}"
-                        if path == "liveactivity" and payload and (code >> 5) == 2:
-                            try:
-                                names = {1:"ts",2:"steps",3:"dist",4:"cal",5:"elev",6:"vaMin",7:"hr",8:"hrConf",9:"dailyAZM",10:"weeklyAZM"}
-                                dec = {names.get(fn, f"f{fn}"): (v.hex() if wt=="bytes" else v) for fn, wt, v in decode_pb(payload)}
-                                resp_info += f" | decoded={dec}"
-                            except Exception as e:
-                                resp_info += f" | pb_err={e}"
-                        break
-                if resp_info != "timeout":
-                    break
+            r = await get_once(dtls, gg, path)
+            if r:
+                code, opts, payload = r
+                cstr = f"{code>>5}.{code&0x1f:02d}"
+                resp_info = f"{cstr} ({len(payload)}B) hex={payload.hex()}"
+                if path == "liveactivity" and payload and (code >> 5) == 2:
+                    try:
+                        names = {1:"ts",2:"steps",3:"dist",4:"cal",5:"elev",6:"vaMin",7:"hr",8:"hrConf",9:"dailyAZM",10:"weeklyAZM"}
+                        dec = {names.get(fn, f"f{fn}"): (v.hex() if wt=="bytes" else v) for fn, wt, v in decode_pb(payload)}
+                        resp_info += f" | decoded={dec}"
+                    except Exception as e:
+                        resp_info += f" | pb_err={e}"
             print(f"{path:22s} -> {resp_info}", flush=True)
+
+        # GET-only Block2 pass over sync/dump; payload is opaque pass-through.
+        total = 0
+        for bnum in range(0, 64):
+            r = await get_once(dtls, gg, "sync/dump", bnum)
+            if not r:
+                print(f"sync/dump blk {bnum} -> timeout", flush=True)
+                break
+            code, opts, payload = r
+            blk = next((int.from_bytes(v, "big") for onum, v in opts if onum == 23), None)
+            more = bool(blk is not None and (blk & 0x08))
+            print(f"sync/dump blk {bnum} -> {code>>5}.{code&0x1f:02d} ({len(payload)}B) more={int(more)}", flush=True)
+            if (code >> 5) != 2:
+                break
+            total += len(payload)
+            if not more:
+                break
+        print(f"sync/dump total={total}B", flush=True)
         rx_task.cancel()
 
 if __name__ == "__main__":

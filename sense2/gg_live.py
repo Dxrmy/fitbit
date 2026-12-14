@@ -272,9 +272,6 @@ async def main():
                 print(f"{label:5s} {path:26s} {res}", flush=True)
             for path in routes:
                 await probe(0x01, path, "GET")
-            for path in ["app/inbox","tiles/config","sync/response","sb/records","sb/delete-records","md/3d02","bt/classic/configure"]:
-                await probe(0x02, path, "POST")
-                await probe(0x03, path, "PUT")
         rx_task.cancel()
 
 if __name__ == "__main__":

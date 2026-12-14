@@ -74,6 +74,11 @@ the 4.04 responses are the proof that DirectSettings (`/settings`,
 WiFi translators (`md/3401` through `md/3705`) do not live on this watch, that
 `md/4700` AudioDevices is dead, and that a GET on `md/1802` is refused.
 
+`tiles/config` is `Tiles$Configuration`: tile source 101 is `fitbitSource` and 102 is
+`externalSource`, with 2 to 8 tiles. The empty-body `PUT tiles/config` 2.01 under the
+`BOOTSTRAP` key is recorded as a factual observation only; no write script for it is
+shipped.
+
 ## Working custom vibrating notifications over sb/records
 
 Once the protobuf wire types are correct, `POST sb/records` returns 2.04 and
@@ -85,10 +90,11 @@ errordetails 0x8006.
 
 Fields that must be written as fixed32:
 
-- `Record.swbid` (field 1)
-- `Configuration.swbid` (field 1)
-- `Expression.swbid` (field 1)
+- `Record.recordId` (field 1)
+- `Configuration.cfgId` (field 1)
+- `Expression` expression id (field 1)
 - `Event.context` (field 2)
+- `DeleteRecordsCommand.record_ids` (repeated field 1)
 
 `Event.swbid` (field 1) is the exception: it is a varint enum-like value, 0x30 for
 activate, 0x31 and 0x32 for dismiss.
@@ -112,32 +118,35 @@ NotificationCenterExpression (Expression field 37):
 PopupExpression (Expression field 34):
     1 showEvent, 2 hideEvent, 3 genericTemplate,
     4 notificationTemplate{1 ncomId}, 5 incomingCall, 6 error, 8 trigger
-Delete: POST sb/delete-records body = repeated fixed32 field 1, one per record id
+Delete: POST sb/delete-records body = DeleteRecordsCommand.record_ids, repeated fixed32 field 1, one per record id
 ```
 
 The hide and dismiss events carry swbid 0x32. The popup hide event is
 `PopupExpression` field 2, and the notification-center dismiss event is
-`NotificationCenterExpression` field 3.
+`NotificationCenterExpression` field 3. Firing both clears Notification Center cleanly.
 
-A popup is required for both the visual and the buzz. A record that carries only a
-`NotificationCommonExpression` (with `hapticPattern` set but no `PopupExpression` and
-no `NotificationCenterExpression`) is accepted with 2.04 but renders nothing and does
-not vibrate. In a live test, `hapticPattern` 4 with a scheduler but no popup returned
-2.04 while the operator felt no buzz and saw no UI. Adding a `PopupExpression` is what
-makes both the popup and the haptic fire.
+A `PopupExpression` is required for both the visual and the haptic trigger. A record
+that carries only a `NotificationCommonExpression` (with `hapticPattern` set but no
+`PopupExpression`) is accepted with 2.04 but stays silent: no UI and no buzz. A record
+that has a popup but lacks the `NotificationCommonExpression` is also silent. The
+working record carries all three expressions: `PopupExpression` field 34,
+`NotificationCommonExpression` field 36, and `NotificationCenterExpression` field 37.
+In a live test, `hapticPattern` 4 with a scheduler but no popup returned 2.04 while the
+operator felt no buzz and saw no UI.
 
 Live hapticPattern results on the wrist:
 
 | Pattern | Result |
 |---|---|
 | 0 | silent, means no haptic |
-| 1, 2, 4, 6, 7, 8 | buzz |
+| 1, 2, 4, 6, 7, 8 | buzz on wrist outside Sleep Mode, roughly 15 s cooldown |
 | 3, 5 | accepted but no perceived buzz |
 | 9, 10, 11 | rejected by the watch with 5.00 and gg.proto.errordetails 766 |
 | 12 | accepted with 2.04 but silent |
 
-So the usable range is 0 through 8, with 0 meaning no haptic. The mapping from pattern
-id to waveform lives in watch firmware, not in the APK.
+The usable range is 0 through 8, with 0 meaning no haptic; 3 and 5 are accepted but
+produce no perceived buzz. The mapping from pattern id to waveform lives in watch
+firmware, not in the APK.
 
 Production notifications leave importance unset (0). A silent notification (one with
 the SILENT_NOTIFICATION property present) omits the scheduler and the popup entirely,
@@ -148,8 +157,8 @@ so it has no buzz and no UI.
 There is no template map and no haptic map in the APK. `getTemplateId` and
 `getHapticId` are pass-through Integers that are copied straight into the protobuf and
 omitted when null. There is exactly one static app-icon map, in `oww.smali` (class
-`Loww`, field `a`), with 95 entries keyed by Android package id and integer icon ids
-128 (0x80) through 226 (0xE2):
+`Loww`, field `a`), with 95 entries keyed by Android package id. The table values occupy
+133 (0x85) through 226 (0xE2):
 
 | idx | package | decimal | hex |
 |---|---|---|---|
@@ -255,8 +264,9 @@ Facebook, 135 is the Fitbit logo, and 136 is Gmail.
 
 When the package id is absent from the map, the fallback is keyed by the
 `NotificationType` ordinal: CALENDAR 128, EMAIL 129, CALL and MISSED_CALL 130,
-MESSAGING 131, and ALL_APPS none (no icon override). Unused ids in the span are
-0x9f (159), 0xb3 through 0xb8 (179 to 184), and 0xd2 (210).
+MESSAGING 131, and ALL_APPS none (no icon override). The fallbacks sit in 128 to 131
+and the table values in 133 to 226, so the overall usable span is 128 to 226. Unused
+ids inside the table span are 0x9f (159), 0xb3 through 0xb8 (179 to 184), and 0xd2 (210).
 
 DirectSettings is dead on Sense 2. `GET /settings`, `PUT /settings`, and
 `GET /settings/capabilities` all return 4.04, so the Vibration preference screen in the
@@ -289,25 +299,61 @@ def field_fixed32(num, value):
 ## Icon and template probing method
 
 The probe built a normal notification record with a popup template, then swept the
-icon id across the 95-entry span while leaving the template at 0 or 1. Each icon was
-posted with `sb/records`, observed on the wrist, and removed with a fixed32 delete.
+icon id across the 95-entry table span while leaving the template at 0 or 1. Each icon
+was posted with `sb/records`, observed on the wrist, and removed with a fixed32 delete.
 The labels recorded were the calendar with 31, the orange letter, the red missed call,
-the green chat bubbles, Facebook, Fitbit, and Gmail. Template 0 and template 1 both
-render. In one run template 1 was observed not to vibrate and in a later run it did,
-so treat the template as cosmetic and the haptic pattern as the real buzz control.
+the green chat bubbles, Facebook, Fitbit, and Gmail. Template 0 is the generic
+bell-style layout and template 1 is the Fitbit layout. Template selection is cosmetic
+and is not a reliable vibration control; the haptic pattern is. In one run template 1
+was observed not to vibrate and in a later run it did. Live captures covered template
+0 and template 1 with real icons, and template 1 with icon 0 (fitbiticon); template 0
+with icon 0 was not separately captured.
+
+## Remote actions over POST assistant/m2t
+
+`POST assistant/m2t` returns 2.04 and drives remote actions on the watch. Confirmed
+live:
+
+- `SET_ALERT` timer fired on the wrist. The watch posted `/assistant/t2m` back with the
+  alert IDs `bypass1` and `bypass2`.
+- `LAUNCH_APP` triggered `/md/3d02` with app lifecycle 1 to 3.
+- `dialog_request_id` is not required.
+- `DefaultDisplayCard` returned 2.04 silently without rendering any UI.
+
+Schema: `MobileToTracker{1 dialog_request_id, 2 ux_content, 3 repeated actions,
+4 error_code}`. Action oneof payloads: 100 `SetAlertPayload`, 101 `DeleteAlertsPayload`,
+102 `DeleteAlertPayload`, 103 `SetDoNotDisturb`, 104 `SetNotificationIndicator`,
+105 `StopCapture`, 200 `LaunchApp`. Alert fields: 1 alert_id, 2 type, 3 scheduled_time
+uint32, 4 label, 5 recurrence uint32. AlertType: UNKNOWN 0, REMINDER 1, TIMER 2,
+ALARM 3. LaunchApp fields: 1 uuid, 200 general_args, 201 exercise_args.
 
 ## App transfer and install
 
-There are two independent paths: the Golden Gate `app/inbox` route and the cloud dev
-bridge qxh.
+Custom apps ship as `.fba` files. A `.fba` is an outer ZIP plus an inner per-family
+component ZIP; the inner manifest carries `uuid` and `buildId`. The device bytecode is
+JerryScript, not the phone-side QuickJS/Lightshade engine. The `@fitbit/*` toolchain in
+play covers `app-package`, `sdk-cli`, `fdb-host`, `fdb-debugger`, and `pulse`.
 
-`app/inbox` (protocol 0x50611) is a blockwise upload using CoAP Block1 (option 27,
-block size exponent 0x06). The body is a "pbuf"/"binr" TLV pair and the metadata
-carries an inverted CRC32. A real upload attempt was rejected by the watch with 5.00
-and "Invalid app id". The phone app checks only the CRC, while the watch enforces app
-id and bundle validation.
+The JS toolchain has zero cryptographic signatures or certificates. Integrity is
+SHA-256 used for partial-install diffing plus a PULSE CRC-32. A hypothetical signature
+member in the bundle is never opened or sent.
 
-The qxh dev bridge is a JSON-RPC app over the cloud relay:
+On Sense 2 (rhea) the phone selects `GoldenGateCommandHandler` and POSTs `app/inbox`
+through the `pxw.b()` `GattlinkService` `ABBAFF00` check. It never uses the legacy
+`md/50611` path; `md/50611` is the tier 1 legacy fallback only.
+
+`app/inbox` is a blockwise upload using CoAP Block1 (option 27, block size exponent
+0x06). The body is a "pbuf"/"binr" TLV framing and the metadata carries an inverted
+CRC-32 (`~zlib.crc32(x) & 0xFFFFFFFF`). The watch validates `appUuid` and `appBuildId`
+firmware-side and answers 5.00 with "Invalid app id". The phone app checks only the
+CRC, while the watch enforces app id and bundle validation.
+
+`DeviceBundleService` is companion-only. `acli.d(SIDE_LOADED)` only writes a
+phone-local DB record. `md/4500` `SideloadedAppsTranslatorV2` is read-only inventory.
+
+The Developer Bridge needs USB CDC-FDB. A retail Sense 2 only exposes a silent CDC-ACM
+interface, and the Fitbit OAuth2 relay is dead, so the cloud dev bridge cannot be
+reached either. The old `qxh` JSON-RPC shape over the relay was:
 
 ```text
 initialize
@@ -316,7 +362,8 @@ io.write   (base64 chunks)
 app.install.stream.finalize
 ```
 
-This sideload path is independent of `app/inbox` but needs the cloud relay.
+This sideload path is independent of `app/inbox` but needs the dead cloud relay, so it
+is a dead end on retail hardware.
 
 For `app/outbox`: `GET app/outbox` lists FileMetadata, `GET app/outbox/<id>` reads a
 file with the StartOffset option 2048 (0x800), and `DELETE app/outbox/<id>` deletes
@@ -325,10 +372,10 @@ errordetails 490, which shows the option was accepted but the file was gone.
 
 `md/e02` carries device commands: `DeviceCommands.Commands{1 repeated Command{1 code
 int32, 2 payload bytes}}`. REMOVE_APP is code 0x0d with a 16-byte app UUID payload.
-The post-connect init code 0x12 is gated to device product id 74 (0x4a), which is the
-Fitbit Edge, not the Sense 2 (product 60). The stock app never sends 0x12 to a Sense 2.
-`GET md/e02` is 4.05 (write only) and there is no phone-side consumer of commands
-received from the watch.
+Code 0x12 is gated to device product id 74 (0x4a), which is the Fitbit Edge, not the
+Sense 2 (product 60). The stock app sends 0x12 from the System/details screen after a
+10 s wait, not at connect time, and never sends it to a Sense 2. `GET md/e02` is 4.05
+(write only) and there is no phone-side consumer of commands received from the watch.
 
 ## NFC
 
@@ -370,8 +417,12 @@ The `nfc/result` reply carries `pbuf = NfcResult.Result{1 int32 tag}` and `binr 
 data`; the translator yields `{tag:int, data:byte[]}`. The phone reader forwards only
 `data` and ignores `tag`, and no reply-tag constant table exists.
 
+The APDU itself is BER-TLV: tag `sbh` 0xC9 wraps the Apdu, tag `sbg` `A0 00` is the
+GetTrust operation. Live `GET_TRUST` returns 4.15 with err 782 because of the watch SE
+state gate, so no secure-element exchange completes.
+
 Live: `GET nfc/result` returns 2.05 and `GET nfc/command` returns 4.05 (POST only).
-No live secure-element exchange was captured.
+`nfc/command` is protocol 0x50a00 and `nfc/result` is 0x3b00.
 
 ## md/1802 AIS small-data
 
@@ -385,7 +436,7 @@ and then likely drop without a stream context, so it is watch-to-phone only in p
 `libquickjs_jni.so` is Google Lightshade QuickJS, with JNI isolate families
 `IsolateImpl` and `QuickJsSandboxIsolate`. Bundles are bytecode, loaded through
 `LightshadeViewModel` into `IsolateImpl.nativeLoadBytecode`, with a payload limit of
-1,048,576 bytes. No bundle assets ship in the APK.
+1,048,576 bytes. No bundle assets ship in the APK. It is the phone companion engine.
 
 `fetch_override.ts` replaces `window.fetch` and routes through
 `CompanionJsBridge.checkAndIntercept(url, method, body, headersJson)`, which uses an
@@ -459,10 +510,11 @@ path.
 The route sweep used a paced multi-in-flight GET strategy with continuous DTLS
 draining and 2.04 ACKs for watch CON requests. Observe subscriptions are not
 supported: an RFC 7641 Observe with a zero-length value returned 2.05 with no Observe
-option on every resource tried, so polling is the way to read live data. All writes in
-this work were the reversible `sb/records` notification path plus its fixed32 delete.
-No PUT `tiles/config` write script is shipped; the empty-body 2.01 under the BOOTSTRAP
-key is recorded as an observation only.
+option on every resource tried, so polling is the way to read live data. `sync/dump` is
+opaque pass-through; there is no phone-side AES key. All writes in this work were the
+reversible `sb/records` notification path plus its fixed32 delete. No PUT `tiles/config`
+write script is shipped; the empty-body 2.01 under the BOOTSTRAP key is recorded as an
+observation only.
 
 To reproduce the reference repository:
 

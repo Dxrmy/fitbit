@@ -28,6 +28,10 @@ results, see [`LIVE_MAPPING.md`](LIVE_MAPPING.md).
 - Read access to live activity (steps, distance, calories), device info, sync
   config/status, clock, bond state, classic-BT state, app inbox/outbox status, and
   the encrypted sync megadump.
+- **Confirmed remote actions** over `POST assistant/m2t`: a live timer rendered and
+  alerted on the wrist, and a remote app launch drove `/md/3d02` lifecycle `1` to `3`.
+- **Custom vibrating notifications** over `sb/records`, with real app icons and a
+  working haptic ladder.
 - The `MD-` key itself, extracted from the phone app's own `keys.json` API call
   running inside a rooted *emulator* - your real phone is untouched.
 
@@ -38,11 +42,20 @@ results, see [`LIVE_MAPPING.md`](LIVE_MAPPING.md).
   that, and this guide will not pretend otherwise.
 - We did not recover the watch's private secrets from the silicon; we recovered the
   *shared* key that the phone and watch both hold, from the phone side.
-- **Custom `.fba` / app install over `app/inbox` is blocked by the watch.** The
-  transport and the file-transfer protobufs are understood, and the upload was
-  attempted over an authenticated session. The watch answered `5.00` with "Invalid
-  app id", so bundle validation is enforced watch-side: the phone app only checks the
-  CRC, while the watch refuses any app id it does not already know.
+- **Custom `.fba` / app install is a dead end on retail hardware.** A `.fba` is an
+  outer ZIP plus an inner per-family component ZIP; the inner manifest carries `uuid`
+  and `buildId`, and device bytecode is JerryScript, not the phone-side QuickJS. The
+  JS toolchain has zero cryptographic signatures or certificates: integrity is
+  SHA-256 for partial-install diffing and PULSE CRC-32, and a hypothetical signature
+  member is never opened or sent. Developer Bridge needs USB `CDC-FDB`, but a retail
+  Sense 2 only exposes a silent `CDC-ACM`, and the Fitbit OAuth2 relay that used to
+  hand out the developer flag is dead. Over BLE the phone selects
+  `GoldenGateCommandHandler` and POSTs `app/inbox` through the `pxw.b()`
+  GattlinkService `ABBAFF00` check; it never uses the legacy `md/50611` path, which
+  is tier 1 fallback only. The watch validates `appUuid` and `appBuildId` firmware
+  side and answers `5.00` "Invalid app id". `DeviceBundleService` is companion only,
+  `acli.d(SIDE_LOADED)` only writes a phone-local DB record, and `md/4500` is a
+  read-only inventory. The transport is understood; the install is refused.
 
 ### Why we had to do any of this
 
@@ -273,10 +286,11 @@ Keep in mind the ~30-day rotation: when the primary expires, swap in the seconda
 | sb/delete-records | 4.05 | 4.05 | switchboard delete (POST returns 2.04) |
 | md/3d02 | 4.05 | 4.05 | vendor mobile-data mux (POST only, watch pushes) |
 | md/1802 | 4.04 | 4.04 | AIS small-data (watch to phone) |
-| md/3e00 | 4.04 | 2.05 | {1:0}, watch-hosted, phone never calls it |
-| md/4500 | n/p | 2.05 | sideloaded app inventory |
-| md/4700 | n/p | 4.04 | AudioDevices, orphaned on the phone |
+| md/3e00 | 4.04 | 2.05 | body `08 00` = `{1:0}`, watch-hosted, phone never calls it |
+| md/4500 | n/p | 2.05 | sideloaded app inventory, read-only |
+| md/4700 | n/p | 4.04 | AudioDevices, dead code in the APK |
 | md/50602 | n/p | 4.05 | InteractiveLargeData (POST only) |
+| md/50611 | n/p | 4.05 | legacy tier 1 inbox fallback (POST only) |
 | md/e02 | 4.05 | 4.05 | DeviceCommands (POST only) |
 | md/3401, md/3402, md/3501, md/3601 | n/p | 4.04 | WiFi translators, not hosted here |
 | md/3701 to md/3705 | n/p | 4.04 | WiFi command translators, not hosted here |
@@ -286,14 +300,18 @@ Keep in mind the ~30-day rotation: when the primary expires, swap in the seconda
 | assistant/t2m, voice/t2m | n/p | 4.04 from PC | watch to phone, phone-hosted |
 | events, eventsSecure | 4.04 | 4.04 | watch to phone events |
 | voice/settings | n/p | 4.05 | voice settings push (POST only) |
+| audio/file | n/p | 4.04 | TTS blocks, phone-hosted (SILK_ONLY) |
 | aspen/info, aspen/summary, aspen/saved_devices, aspen/settings/auto_connect | n/p | 4.04 | not hosted on the Sense 2 |
 | settings, settings/capabilities | 4.04 | 4.04 | DirectSettings not hosted on the Sense 2 |
-| tiles/config | 4.05, PUT 2.01 | 4.05 | tile layout (PUT only) |
+| tiles/config | 4.05, PUT 2.01 | 4.05 | tile layout: 101 fitbitSource, 102 externalSource, 2 to 8 tiles (PUT only) |
 
-The verified `4.04` negatives matter. DirectSettings (`/settings` and
-`/settings/capabilities`) is absent, aspen is absent, the WiFi `md/3401` to `md/3705`
-family is absent, `md/4700` and `md/1802` GET are absent. `MD-` turns the `4.01` pile
-into `2.05` but cannot conjure resources the firmware does not host.
+The verified `4.04` negatives matter. DirectSettings (`GET /settings`,
+`GET /settings/capabilities`, and `PUT /settings` with body `0a0101`) is absent, aspen
+is absent, the WiFi `md/3401`, `md/3402`, `md/3501`, `md/3601`, and `md/3701` to
+`md/3705` family is absent, and `GET md/4700` and `GET md/1802` are absent.
+`md/4700` AudioDevices is dead code in the APK, and `md/1802` is the watch to phone
+AIS small-data route, not a phone-read resource. `MD-` turns the `4.01` pile into
+`2.05` but cannot conjure resources the firmware does not host.
 
 The pattern is the whole point: `MD-` turns a pile of `4.01`s into `2.05`s. The `MD-`
 key is exactly what `CoapGroupRequestFilter` checks.
@@ -329,11 +347,37 @@ key is exactly what `CoapGroupRequestFilter` checks.
 
 ### Notifications that actually vibrate
 
-Custom notifications work: `POST sb/records` returns `2.04` and `POST sb/delete-records` returns `2.04`. The key discovery is that every `swbid`-typed field in the Switchboard tree is `fixed32` (wire type 5), not a varint. The old failures were a wire-type bug: varint ids returned `4.00` with `gg.proto.errordetails` 764, and a varint delete returned `4.15` with errordetails `0x8006`. Written as fixed32, both the create and the delete succeed.
+Custom notifications work: `POST sb/records` returns `2.04` and `POST sb/delete-records` returns `2.04`. The key discovery is that every swbid-typed id field is `fixed32` (wire type 5), not a varint: `Record` field 1 `recordId`, `Configuration` field 1 `cfgId`, `Expression` field 1 expression id, `Event.context` field 2, and `DeleteRecordsCommand.record_ids`. `Event.swbid` field 1 is the exception and stays a varint: `0x30` activate, `0x31` and `0x32` dismiss. A varint id on create returns `4.00` with `gg.proto.errordetails` 764, and a varint id on delete returns `4.15` with errordetails `0x8006`.
 
-A `PopupExpression` is required for both the popup and the haptic. A record that carries only a notification-common expression is accepted but stays silent and invisible. `hapticPattern` 0 is silent; 1, 2, 4, 6, 7, and 8 buzz; 9, 10, and 11 are rejected by the watch with `5.00` and errordetails 766; 12 is accepted but silent. DirectSettings haptics is dead on the Sense 2, so this record path is the only working vibration control.
+A `PopupExpression` (field 34) is required for both the popup and the haptic. A haptic-only record with no `PopupExpression` returns `2.04` silently, and a record with a popup but no `NotificationCommonExpression` (field 36) also stays silent. The working record carries `NotificationCommonExpression` field 36, `NotificationCenterExpression` field 37, and `PopupExpression` field 34. `hideEvent` and `dismissEvent` use swbid `0x32`, and the notification-center dismiss event is `NotificationCenterExpression` field 3; that clears Notification Center cleanly.
 
-There is one static app-icon map in `oww.smali`, keyed by Android package id, with ids 128 through 226. Live-verified icons include 128 calendar, 129 email, 130 missed call, 131 messaging, 133 Facebook, 135 Fitbit, and 136 Gmail. For the full record layout, the `hideEvent`/`dismissEvent` `swbid` `0x32` details, and the complete 95-row icon table, see [`LIVE_MAPPING.md`](LIVE_MAPPING.md).
+`hapticPattern` is field 10. `0` is silent; `1`, `2`, `4`, `6`, `7`, and `8` buzz on the wrist outside Sleep Mode, with roughly a 15 s cooldown; `3` and `5` are accepted with no perceived buzz; `9`, `10`, and `11` are rejected with `5.00` and errordetails 766; `12` is accepted with `2.04` but silent. DirectSettings haptics is dead on the Sense 2, so this record path is the only working vibration control.
+
+There is one static app-icon map in `oww.smali` (class `Loww`, field `a`), keyed by Android package id. The table values occupy 133 through 226 (`0x85` through `0xe2`), with fallbacks keyed by `NotificationType`: CALENDAR 128, EMAIL 129, CALL and MISSED_CALL 130, MESSAGING 131, ALL_APPS none. The overall usable span is 128 through 226. Live-verified icons are 128 calendar, 129 email, 130 missed call, 131 messaging, 133 Facebook, 135 Fitbit, and 136 Gmail.
+
+Template `0` is the generic bell-style layout and template `1` is the Fitbit layout. Template selection is cosmetic and is not a reliable vibration control. There is no template map and no haptic map in the APK; `getTemplateId` and `getHapticId` are pass-through Integers and are omitted when null. For the full record layout and the complete 95-row icon table, see [`LIVE_MAPPING.md`](LIVE_MAPPING.md).
+
+### Remote actions over `assistant/m2t`
+
+`POST assistant/m2t` returns `2.04`. A `SET_ALERT` timer is confirmed live on the wrist: the watch posted `/assistant/t2m` back with alert IDs `bypass1` and `bypass2`. `LAUNCH_APP` triggered `/md/3d02` lifecycle `1` to `3`. `dialog_request_id` is not required. `DefaultDisplayCard` returned `2.04` silently without rendering UI.
+
+The schema is `MobileToTracker`: field 1 `dialog_request_id`, 2 `ux_content`, 3 repeated `actions`, 4 `error_code`. `Action` oneof payloads: 100 `SetAlertPayload`, 101 `DeleteAlertsPayload`, 102 `DeleteAlertPayload`, 103 `SetDoNotDisturb`, 104 `SetNotificationIndicator`, 105 `StopCapture`, 200 `LaunchApp`. `Alert` fields: 1 `alert_id`, 2 `type`, 3 `scheduled_time` uint32, 4 `label`, 5 `recurrence` uint32; `AlertType` is UNKNOWN 0, REMINDER 1, TIMER 2, ALARM 3. `LaunchApp` fields: 1 `uuid`, 200 `general_args`, 201 `exercise_args`.
+
+### NFC and the secure element
+
+`nfc/command` is protocol `0x50a00` and `nfc/result` is `0x3b00`; there are 20 sbm operations. Tag low32 values run unsigned `0xfb000000` through `0xfb00000013`, encoded as a 5-byte uint32 varint. The BER-TLV APDU tags are `sbh` `0xC9` Apdu and `sbg` `A0 00` GetTrust. A live GET_TRUST returns `4.15` with err 782 because of the watch secure-element state gate, so the tag path is readable but trust is not.
+
+### App inbox and the .fba architecture
+
+Over BLE the inbox path is CoAP Block1 option 27 with block size exponent `0x06`, TLV framing (`pbuf` info and `binr` content), and an inverted CRC-32 (`~zlib.crc32 & 0xFFFFFFFF`). On the Sense 2 the phone selects `GoldenGateCommandHandler` and POSTs `app/inbox` through the `pxw.b()` GattlinkService `ABBAFF00` check; it never uses the legacy `md/50611` path, which is tier 1 fallback only. The watch validates `appUuid` and `appBuildId` firmware side and answers `5.00` "Invalid app id". `DeviceBundleService` is companion only, `acli.d(SIDE_LOADED)` only writes a phone-local DB record, and `md/4500` is a read-only inventory. The phone-side companion engine is Lightshade: `libquickjs_jni.so` with `fetch_override.ts`, `bvyc` ChannelEnvelope tags `0x18` and `0x20`, and `_Native` RPCs.
+
+### Device commands over md/e02
+
+`md/e02` is `DeviceCommands`: `REMOVE_APP` is `0x0d` with a 16-byte UUID payload. `0x12` is gated to `wxu.b == 0x4a`, which is product 74 (Fitbit Edge), not Sense 2 product 60. The stock app sends `0x12` from the System/details screen after a 10 s wait, not at connect time, so it is not a connect-time handshake on this watch.
+
+### Tiles, sync dump, and watch-side vendor services
+
+`Tiles$Configuration` uses 101 `fitbitSource` and 102 `externalSource`, with 2 to 8 tiles. A `PUT tiles/config` was accepted `2.01` under BOOTSTRAP as a factual observation only; this repo ships no write script for it. `sync/dump` is opaque pass-through, and there is no phone-side AES key. `md/1802` AIS small-data uses capability bit `0x100000`. `voice/t2m` and `audio/file` are SILK_ONLY, 16 kbps Opus 20 ms frames, phone-hosted. BT Classic HFP advertises as "Sense 2 Calls" and uses the `qnw` SCO audio path. Unknown GATT services `9f819e56`, `5444070e`, and `4eee1c00` have CCCDs starting at `0000` (opt-in); `0100` and `0200` commit after subscribe, with zero events on notifications or an idle voice button.
 
 ### The power of it
 
@@ -346,6 +390,8 @@ With a phone-equivalent CoAP session you can:
 - Read and reason about **tile layouts** (`tiles/config`).
 - Send **vibrating custom notifications** with icons and a chosen haptic pattern
   (`sb/records`).
+- Drive **remote actions**: timers and alarms over `assistant/m2t`, plus app launches
+  that move `/md/3d02` lifecycle.
 - Read **NFC results** (`nfc/result`), including the `{tag, data}` TLV.
 - Move companion files through **`app/inbox` / `app/download/status`**; app install
   itself is blocked by the watch (`5.00` "Invalid app id").

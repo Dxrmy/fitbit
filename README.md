@@ -8,8 +8,10 @@ model id 60, running firmware **60.20001.220.31**.
 > **Status:** the official Fitbit Web API / OAuth was decommissioned on
 > **2026-10-30**, and the developer portal (`gam.fitbit.com`) was retired on
 > **2026-11-28**. Cloud Developer Bridge logins no longer work. But the watch is
-> not out of reach: over BLE we now run a **full Golden Gate CoAP session**
-> authenticated with the watch's own `MD-` key. Start with
+> not out of reach: over BLE we run a **full Golden Gate CoAP session**
+> authenticated with the watch's own `MD-` key. Custom notifications render and
+> vibrate, and `POST assistant/m2t` drives live remote actions. Custom `.fba`
+> sideloading is a dead end on retail hardware. Start with
 > [`sense2/GUIDE.md`](sense2/GUIDE.md).
 
 ## What's here
@@ -17,12 +19,14 @@ model id 60, running firmware **60.20001.220.31**.
 | Path | Transport | Status |
 |---|---|---|
 | [`sense2/GUIDE.md`](sense2/GUIDE.md) | BLE Golden Gate (Gattlink -> IPv4/UDP -> DTLS 1.2 PSK -> CoAP) | **Full CoAP session**, no phone root, no unpair |
-| [`sense2/notify_send.py`](sense2/notify_send.py) | BLE Golden Gate `sb/records` | **Custom vibrating notifications** (fixed32 swbids, PopupExpression, hapticPattern 0 to 8) |
+| [`sense2/notify_send.py`](sense2/notify_send.py) | BLE Golden Gate `sb/records` | **Custom vibrating notifications** (fixed32 swbids, PopupExpression, haptic ladder, icon presets) |
 | [`usb/`](usb/) | USB `CDC-FDB` over the charging cable -> PULSE -> FDB JSON-RPC | Works **only** with Developer Bridge / USB debugging on |
 | [`legacy/`](legacy/) | Fitbit cloud developer relay (OAuth) | Dead - kept for protocol reference |
 
-Sending is now proven: `POST sb/records` returns `2.04`, and the popup renders and
-vibrates on the watch. The `app/inbox` install path is not reachable: the watch rejects
+Sending is proven: `POST sb/records` and `POST sb/delete-records` both return `2.04`,
+and the popup renders and vibrates on the watch. Remote actions are live too:
+`POST assistant/m2t` returns `2.04`, a `SET_ALERT` timer fired on the wrist, and
+`LAUNCH_APP` works. The `app/inbox` install path is not reachable: the watch rejects
 the blockwise upload with CoAP `5.00` and `Invalid app id`.
 
 ## The short version
@@ -38,15 +42,20 @@ Two things make it reachable:
 
 Beyond reading routes, `POST sb/records` drives real custom notifications that render
 and vibrate on the watch (`2.04 Changed`). Every switchboard id must be written as
-fixed32, the record needs a `PopupExpression` for both the visual and the buzz, and
-`hapticPattern` 0 through 8 covers the useful range, with known buzzing values. App
-install over `app/inbox` is blocked at the watch, which answers the upload with `5.00`
-and `Invalid app id`.
+fixed32, the record needs a `PopupExpression` for both the visual and the buzz, and the
+`hapticPattern` ladder is: 0 silent, 1/2/4/6/7/8 buzz, 3/5 accepted without a buzz,
+9/10/11 rejected. `POST assistant/m2t` drives remote actions: a `SET_ALERT` timer fired
+on the wrist and `LAUNCH_APP` works. App install over `app/inbox` is blocked at the
+watch, which answers the upload with `5.00` and `Invalid app id`. Custom `.fba`
+sideloading is a dead end on retail hardware: Developer Bridge needs USB CDC-FDB, the
+retail watch only exposes a silent CDC-ACM, the OAuth relay is gone, and `md/4500` is
+read-only inventory.
 
 The detailed writeup, the route table, and step-by-step reproduction are in
 [`sense2/GUIDE.md`](sense2/GUIDE.md). The full live route table (27 or more routes,
-BOOTSTRAP vs MD-), the notification record layout, the NFC tables, and the icon map are
-in [`sense2/LIVE_MAPPING.md`](sense2/LIVE_MAPPING.md).
+BOOTSTRAP vs MD-), the notification record layout, the NFC tables, remote actions, the
+`.fba` architecture and dead ends, and the icon map are in
+[`sense2/LIVE_MAPPING.md`](sense2/LIVE_MAPPING.md).
 
 ## USB developer bridge
 

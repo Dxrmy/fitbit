@@ -32,19 +32,19 @@ route sweep, protocol tables, and targeted write tests.
 * **Compatible IDs:** `USB\COMPAT_VID_2687&DevClass_00&SubClass_00&Prot00`, `USB\DevClass_00&SubClass_00&Prot_00`
 * **Bus Reported Description:** `Sense 2`
 * **Driver / Service:** `USB Composite Device` (`usbccgp`)
-* **Location Info:** `Port_#0003.Hub_#0001`
+* **Location Info:** `Port_#<PORT>.Hub_#<HUB>`
 
 ### Interface 0 (`MI_00`) - CDC-ACM Serial Port
-* **InstanceId:** `USB\VID_2687&PID_FD13&MI_00\9&DD489C5&0&0000`
+* **InstanceId:** `USB\VID_2687&PID_FD13&MI_00\<INSTANCE_ID>`
 * **Hardware IDs:** `USB\VID_2687&PID_FD13&REV_1010&MI_00`, `USB\VID_2687&PID_FD13&MI_00`
 * **Compatible IDs:** `USB\COMPAT_VID_2687&Class_02&SubClass_02&Prot_00` (USB CDC-ACM)
 * **Bus Reported Description:** `CDC-ACM`
-* **Friendly Name:** `USB Serial Device (COM5)`
+* **Friendly Name:** `USB Serial Device (<COM_PORT>)`
 * **Driver / Service:** `USB Serial Device` (`usbser`)
 
 ### USB & Serial Test Results
-* **Interactive Serial Probe (`COM5`, 115200 8N1, DTR/RTS enabled):** Sent `\r\nhelp\r\n` - **no response** (silent).
-* **Connect-Time Burst Capture (`COM5`, 15s window on reconnect):** **No output** printed during early boot or enumeration.
+* **Interactive Serial Probe (`<COM_PORT>`, 115200 8N1, DTR/RTS enabled):** Sent `\r\nhelp\r\n` - **no response** (silent).
+* **Connect-Time Burst Capture (`<COM_PORT>`, 15s window on reconnect):** **No output** printed during early boot or enumeration.
 * **Normal Hard Reboot (hold side button ~10s):** Dropped at `21:44:03`, re-enumerated ~29s later (`21:44:32`) as the exact same `VID_2687&PID_FD13`. No intermediate bootloader/DFU PID observed.
 * **Button-Held Charger Attach:** Unplugged, held side button, snapped charger on (`21:47:01`), rebooted (`21:47:05`), re-enumerated ~29s later (`21:47:34`) as `VID_2687&PID_FD13`. No bootloader/DFU PID observed.
 
@@ -61,7 +61,7 @@ Full config descriptor = **75 bytes** (46 standard + 29 CDC functional). **Singl
 
 ### USB Bulk Traffic Test (bus-level, USBPcap live on `\\.\USBPcap1`)
 Real replug enumeration (not injected): GET_DESCRIPTOR device+config, `SET_CONFIGURATION(1)`, `SET_INTERFACE(1)`, then host sets **`SET_LINE_CODING` = 115200 8N1** (`00 c2 01 00 00 00 08`) and `SET_CONTROL_LINE_STATE` (DTR/RTS).
-Bidirectional probe while writing a 64-byte `DE AD BE EF …` payload to `COM5`:
+Bidirectional probe while writing a 64-byte `DE AD BE EF …` payload to `<COM_PORT>`:
 * **Bulk OUT EP `0x01`:** **completed ×3, status 0** → the watch ACKs and consumes host data.
 * **Bulk IN EP `0x81`:** no data, status `0xC0010000` (device NAKs until valid frame).
 * **Interrupt IN EP `0x82` (serial state):** no data (NAKs).
@@ -71,7 +71,7 @@ Bidirectional probe while writing a 64-byte `DE AD BE EF …` payload to `COM5`:
 
 ### USB PULSE / Developer-Bridge Framing Test
 * The `@fitbit` SDK `USBSerialDevice` transport only activates when the CDC interface string is **`CDC-FDB`** (Fitbit Debug Bridge). This device advertises **`CDC-ACM`**, so the FDB/PULSE responder is not enabled in normal firmware.
-* Regardless, correctly framed **PULSE** packets were sent over `COM5` using Google's `@fitbit/pulse` framing - `0x00 + COBS(PPP[proto 0xC021] + CRC32-LE) + 0x00` - including LCP **Configure-Request**, **Echo-Request**, and **Terminate-Request**.
+* Regardless, correctly framed **PULSE** packets were sent over `<COM_PORT>` using Google's `@fitbit/pulse` framing - `0x00 + COBS(PPP[proto 0xC021] + CRC32-LE) + 0x00` - including LCP **Configure-Request**, **Echo-Request**, and **Terminate-Request**.
 * **Result:** zero bytes returned on bulk IN `0x81` for every probe. Combined with the bus-level NAKs, this confirms there is **no PULSE/FDB, shell, AT, or DFU responder** in normal `CDC-ACM` operation.
 
 
@@ -215,4 +215,4 @@ GET unless noted:
 * **Bootloader unlock / custom ROM is not a software path on retail Sense 2:** the device only enumerates `PID_FD13` (no DFU/bootloader PID), exposes no vendor commands, and runs a secure-boot-enforced Ambiq-class SoC with signed firmware and secure debug. This work is protocol-level CoAP control, not a firmware jailbreak.
 * **Passive HCI capture is still truncated on retail:** the production phone clamps the snoop log to filtered `btsnooz`, but this no longer blocks the work - we drove the protocol live from the PC instead.
 * **Firmware extraction:** requires physical teardown (SWD/JTAG/UART) or reading SPI/QSPI flash (subject to readout protection and secure boot).
-* **Next to test:** whether `app/inbox` over an `MD-` session accepts a custom `.fba`/app bundle and how the watch validates it (not yet confirmed).
+* **`app/inbox` over `MD-` was tested:** a blockwise upload reached the watch and was rejected with `5.00` and `Invalid app id`. The framing is understood, but the watch validates `appUuid` and `appBuildId` firmware side and refuses unknown bundles, so custom `.fba` sideloading is a dead end on retail hardware. See `LIVE_MAPPING.md` for the transport and the install dead ends.
